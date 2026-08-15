@@ -102,7 +102,7 @@ jobs:
           find "$bundle_root" -maxdepth 2 -type f -print
 
       - name: Build wheel containing all parser targets
-        run: python -m pip wheel . --no-deps --no-build-isolation --wheel-dir dist
+        run: python -m pip wheel . --no-deps --wheel-dir dist
 
       - name: Upload installable tool wheel
         uses: actions/upload-artifact@v7
