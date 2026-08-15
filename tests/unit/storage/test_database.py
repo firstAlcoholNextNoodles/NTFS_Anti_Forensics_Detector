@@ -33,7 +33,7 @@ class DatabaseInitializationTests(unittest.TestCase):
                     connection.execute("SELECT version()").fetchone()[0],
                     f"v{EXPECTED_DUCKDB_VERSION}",
                 )
-                self.assertEqual(get_schema_version(connection), 2)
+                self.assertEqual(get_schema_version(connection), 3)
 
                 tables = {
                     (schema_name, table_name)
@@ -56,6 +56,24 @@ class DatabaseInitializationTests(unittest.TestCase):
                     }.issubset(tables)
                 )
 
+                indexes = {
+                    row[0]
+                    for row in connection.execute(
+                        """
+                        SELECT index_name
+                        FROM duckdb_indexes()
+                        WHERE schema_name = 'parsed'
+                        """
+                    ).fetchall()
+                }
+                self.assertTrue(
+                    {
+                        "idx_mft_analysis_entry",
+                        "idx_usn_analysis_usn",
+                        "idx_logfile_analysis_offset",
+                    }.issubset(indexes)
+                )
+
                 self.assertEqual(
                     len(connection.execute("PRAGMA table_info('parsed.mft')").fetchall()),
                     67,
@@ -67,10 +85,40 @@ class DatabaseInitializationTests(unittest.TestCase):
                     ).fetchall()
                 }
                 self.assertEqual(mft_columns["attr_attribute_list_json"], "VARCHAR")
+                self.assertEqual(mft_columns["attr_last_vcn"], "UBIGINT")
+                for column_name in (
+                    "si_created",
+                    "si_modified",
+                    "si_mft_modified",
+                    "si_accessed",
+                    "fn_created",
+                    "fn_modified",
+                    "fn_mft_modified",
+                    "fn_accessed",
+                ):
+                    self.assertEqual(mft_columns[column_name], "TIMESTAMP_NS")
                 self.assertEqual(
                     len(connection.execute("PRAGMA table_info('parsed.usn')").fetchall()),
                     34,
                 )
+                usn_columns = {
+                    row[1]: row[2]
+                    for row in connection.execute(
+                        "PRAGMA table_info('parsed.usn')"
+                    ).fetchall()
+                }
+                self.assertEqual(usn_columns["timestamp"], "TIMESTAMP_NS")
+                for column_name in (
+                    "v3_entry_number",
+                    "v3_sequence_number",
+                    "remaining_extents",
+                    "number_of_extents",
+                    "extent_size",
+                    "ext_extent_index",
+                    "ext_offset",
+                    "ext_length",
+                ):
+                    self.assertEqual(usn_columns[column_name], "VARCHAR")
                 self.assertEqual(
                     len(connection.execute("PRAGMA table_info('parsed.logfile')").fetchall()),
                     44,
@@ -87,7 +135,7 @@ class DatabaseInitializationTests(unittest.TestCase):
                 migration_count = connection.execute(
                     "SELECT count(*) FROM metadata.schema_migrations"
                 ).fetchone()[0]
-                self.assertEqual(migration_count, 2)
+                self.assertEqual(migration_count, 3)
 
     def test_attribute_list_migration_preserves_existing_mft_rows(self) -> None:
         project_root = Path(__file__).resolve().parents[3]
@@ -139,6 +187,124 @@ class DatabaseInitializationTests(unittest.TestCase):
                         """
                     ).fetchall(),
                     [(42, None)],
+                )
+
+    def test_type_alignment_migration_preserves_existing_rows(self) -> None:
+        project_root = Path(__file__).resolve().parents[3]
+        migration_directory = (
+            project_root
+            / "src"
+            / "ntfs_anti_forensics_detector"
+            / "storage"
+            / "migrations"
+        )
+
+        with TemporaryDirectory() as temporary_directory:
+            database_path = Path(temporary_directory) / "analysis.duckdb"
+
+            with open_database(database_path) as connection:
+                connection.execute("CREATE SCHEMA metadata")
+                for migration_name in (
+                    "001_initial_schema.sql",
+                    "002_add_mft_attribute_list_json.sql",
+                ):
+                    connection.execute(
+                        (migration_directory / migration_name).read_text(
+                            encoding="utf-8"
+                        )
+                    )
+
+                connection.execute(
+                    """
+                    INSERT INTO parsed.mft (
+                        analysis_id,
+                        source_row_number,
+                        entry_number,
+                        attr_last_vcn,
+                        si_created,
+                        si_modified
+                    ) VALUES (
+                        'analysis-1',
+                        1,
+                        42,
+                        18446744073709551615,
+                        '2026-08-15 18:00:04.1234567',
+                        ''
+                    )
+                    """
+                )
+                connection.execute(
+                    """
+                    INSERT INTO parsed.usn (
+                        analysis_id,
+                        source_row_number,
+                        usn,
+                        timestamp,
+                        v3_entry_number,
+                        v3_sequence_number,
+                        remaining_extents,
+                        number_of_extents,
+                        extent_size,
+                        ext_extent_index,
+                        ext_offset,
+                        ext_length
+                    ) VALUES (
+                        'analysis-1',
+                        1,
+                        28184,
+                        '2026-08-15 18:00:05.7654321',
+                        123,
+                        4,
+                        5,
+                        6,
+                        7,
+                        8,
+                        9,
+                        10
+                    )
+                    """
+                )
+
+                connection.execute(
+                    (
+                        migration_directory / "003_align_parser_column_types.sql"
+                    ).read_text(encoding="utf-8")
+                )
+
+                mft_row = connection.execute(
+                    """
+                    SELECT
+                        entry_number,
+                        attr_last_vcn,
+                        si_created = TIMESTAMP_NS '2026-08-15 18:00:04.1234567',
+                        si_modified
+                    FROM parsed.mft
+                    """
+                ).fetchone()
+                self.assertEqual(
+                    mft_row,
+                    (42, 18446744073709551615, True, None),
+                )
+
+                usn_row = connection.execute(
+                    """
+                    SELECT
+                        usn,
+                        timestamp = TIMESTAMP_NS '2026-08-15 18:00:05.7654321',
+                        v3_entry_number,
+                        v3_sequence_number,
+                        remaining_extents,
+                        number_of_extents,
+                        extent_size,
+                        ext_extent_index,
+                        ext_offset,
+                        ext_length
+                    FROM parsed.usn
+                    """
+                ).fetchone()
+                self.assertEqual(
+                    usn_row,
+                    (28184, True, "123", "4", "5", "6", "7", "8", "9", "10"),
                 )
 
     def test_database_path_cannot_be_a_directory(self) -> None:
