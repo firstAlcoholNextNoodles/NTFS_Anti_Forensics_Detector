@@ -33,7 +33,7 @@ class DatabaseInitializationTests(unittest.TestCase):
                     connection.execute("SELECT version()").fetchone()[0],
                     f"v{EXPECTED_DUCKDB_VERSION}",
                 )
-                self.assertEqual(get_schema_version(connection), 3)
+                self.assertEqual(get_schema_version(connection), 4)
 
                 tables = {
                     (schema_name, table_name)
@@ -49,6 +49,8 @@ class DatabaseInitializationTests(unittest.TestCase):
                     {
                         ("metadata", "analysis_runs"),
                         ("metadata", "input_artifacts"),
+                        ("metadata", "parser_csv_loads"),
+                        ("metadata", "parser_csv_warnings"),
                         ("metadata", "schema_migrations"),
                         ("parsed", "mft"),
                         ("parsed", "usn"),
@@ -135,7 +137,7 @@ class DatabaseInitializationTests(unittest.TestCase):
                 migration_count = connection.execute(
                     "SELECT count(*) FROM metadata.schema_migrations"
                 ).fetchone()[0]
-                self.assertEqual(migration_count, 3)
+                self.assertEqual(migration_count, 4)
 
     def test_attribute_list_migration_preserves_existing_mft_rows(self) -> None:
         project_root = Path(__file__).resolve().parents[3]
