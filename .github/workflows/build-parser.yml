@@ -1,0 +1,113 @@
+name: Build parser binaries
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "native/AdvancedParser/**"
+      - "scripts/build_parser.py"
+      - "src/ntfs_anti_forensics_detector/parsing/**"
+      - ".github/workflows/build-parser.yml"
+  pull_request:
+    paths:
+      - "native/AdvancedParser/**"
+      - "scripts/build_parser.py"
+      - "src/ntfs_anti_forensics_detector/parsing/**"
+      - ".github/workflows/build-parser.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+
+      - name: Test Rust parser
+        run: cargo test --manifest-path native/AdvancedParser/Cargo.toml
+
+      - name: Build package parser bundle
+        run: python scripts/build_parser.py --target ${{ matrix.target }}
+
+      - name: Verify bundled parser SHA-256
+        env:
+          PYTHONPATH: src
+        run: >-
+          python -c "from ntfs_anti_forensics_detector.parsing import
+          resolve_bundled_parser; print(resolve_bundled_parser())"
+
+      - name: Archive parser bundle
+        run: >-
+          tar -czf parser-${{ matrix.target }}.tar.gz
+          -C src/ntfs_anti_forensics_detector/resources/parser
+          ${{ matrix.target }}
+
+      - name: Upload parser bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: parser-${{ matrix.target }}
+          path: parser-${{ matrix.target }}.tar.gz
+          archive: false
+          if-no-files-found: error
+
+  package:
+    name: Package tool with all parser binaries
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+
+      - name: Download parser bundles
+        uses: actions/download-artifact@v8
+        with:
+          pattern: parser-*
+          path: parser-artifacts
+          merge-multiple: true
+
+      - name: Assemble package resources
+        shell: bash
+        run: |
+          bundle_root="src/ntfs_anti_forensics_detector/resources/parser"
+          for archive in parser-artifacts/parser-*.tar.gz; do
+            tar -xzf "$archive" -C "$bundle_root"
+          done
+          find "$bundle_root" -maxdepth 2 -type f -print
+
+      - name: Build wheel containing all parser targets
+        run: python -m pip wheel . --no-deps --no-build-isolation --wheel-dir dist
+
+      - name: Upload installable tool wheel
+        uses: actions/upload-artifact@v7
+        with:
+          name: ntfs-anti-forensics-detector-wheel
+          path: dist/*.whl
+          archive: false
+          if-no-files-found: error
