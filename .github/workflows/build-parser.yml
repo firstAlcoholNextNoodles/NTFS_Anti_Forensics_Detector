@@ -6,13 +6,21 @@ on:
     paths:
       - "native/AdvancedParser/**"
       - "scripts/build_parser.py"
+      - "src/ntfs_anti_forensics_detector/detectors/**"
       - "src/ntfs_anti_forensics_detector/parsing/**"
+      - "src/ntfs_anti_forensics_detector/resources/models/**"
+      - "tests/unit/detectors/**"
+      - "pyproject.toml"
       - ".github/workflows/build-parser.yml"
   pull_request:
     paths:
       - "native/AdvancedParser/**"
       - "scripts/build_parser.py"
+      - "src/ntfs_anti_forensics_detector/detectors/**"
       - "src/ntfs_anti_forensics_detector/parsing/**"
+      - "src/ntfs_anti_forensics_detector/resources/models/**"
+      - "tests/unit/detectors/**"
+      - "pyproject.toml"
       - ".github/workflows/build-parser.yml"
 
 permissions:
@@ -72,7 +80,7 @@ jobs:
           if-no-files-found: error
 
   package:
-    name: Package tool with all parser binaries
+    name: Package tool with parser binaries and models
     needs: build
     runs-on: ubuntu-latest
 
@@ -101,8 +109,17 @@ jobs:
           done
           find "$bundle_root" -maxdepth 2 -type f -print
 
-      - name: Build wheel containing all parser targets
+      - name: Build wheel containing parser targets and models
         run: python -m pip wheel . --no-deps --wheel-dir dist
+
+      - name: Install wheel without runtime dependencies
+        run: python -m pip install --force-reinstall --no-deps dist/*.whl
+
+      - name: Verify packaged model bundles
+        run: >-
+          python -c "from ntfs_anti_forensics_detector.detectors import
+          validate_packaged_model_bundles;
+          print(validate_packaged_model_bundles())"
 
       - name: Upload installable tool wheel
         uses: actions/upload-artifact@v7
