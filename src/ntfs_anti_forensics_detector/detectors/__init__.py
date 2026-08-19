@@ -8,14 +8,37 @@ from .bundles import (
     validate_model_bundle_directory,
     validate_packaged_model_bundles,
 )
-from .errors import ModelBundleError
+from .errors import ModelBundleError, ModelInferenceError
+from .inference import (
+    DETECTOR_ORDER,
+    IDENTIFIER_COLUMNS,
+    DetectionLabel,
+    FileDetectionResult,
+    ModelInferenceRunResult,
+    ModelParquetInputs,
+    TechniqueInferenceFailure,
+    TechniqueInferenceResult,
+    run_model_inference,
+    run_technique_inference,
+)
 
 __all__ = [
     "SUPPORTED_TECHNIQUES",
+    "DETECTOR_ORDER",
+    "IDENTIFIER_COLUMNS",
+    "DetectionLabel",
+    "FileDetectionResult",
     "ModelBundle",
     "ModelBundleError",
     "ModelBundleSummary",
+    "ModelInferenceError",
+    "ModelInferenceRunResult",
+    "ModelParquetInputs",
+    "TechniqueInferenceFailure",
+    "TechniqueInferenceResult",
     "open_packaged_model_bundle",
+    "run_model_inference",
+    "run_technique_inference",
     "validate_model_bundle_directory",
     "validate_packaged_model_bundles",
 ]

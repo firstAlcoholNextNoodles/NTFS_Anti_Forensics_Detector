@@ -20,3 +20,20 @@ class ModelBundleError(RuntimeError):
         self.stage = stage
         self.technique = technique
         self.path = str(path) if path is not None else None
+
+
+class ModelInferenceError(RuntimeError):
+    """One detector could not produce trustworthy file-level predictions."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        stage: str,
+        technique: str,
+        path: str | Path | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.stage = stage
+        self.technique = technique
+        self.path = str(path) if path is not None else None
