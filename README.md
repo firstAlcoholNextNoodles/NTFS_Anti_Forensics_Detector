@@ -1,27 +1,261 @@
-# NTFS_Anti_Forensics_Detector
+# NTFS Anti-Forensics Detector
 
-## Rust parser binary integration
+`$MFT`, `$UsnJrnl:$J`, `$LogFile`을 파싱하여 DuckDB에 적재하고, 기법별
+Feature를 추출한 뒤 Hiding, Wiping, Timestomping 모델을 순차 실행하는
+파일 단위 NTFS 안티포렌식 탐지 도구입니다.
 
-Build the parser for the current OS and CPU, then install it into the Python
-package resources with a SHA-256 manifest:
+전체 실행 흐름은 다음과 같습니다.
 
-```shell
-python3 scripts/build_parser.py
+```text
+입력 검증
+  → Rust Parser 실행
+  → Parser CSV 3종 검증·DuckDB 적재
+  → 기법별 Feature Parquet 생성
+  → Hiding → Wiping → Timestomping 모델 실행
+  → 터미널 결과 및 result.csv 생성
 ```
 
-Cross-target builds can specify a Rust target that is already installed:
+## 실행 환경
+
+- Python `3.12.x` (`>=3.12,<3.13`)
+- Rust stable toolchain 및 Cargo: 소스에서 Parser를 빌드할 때 필요
+- 지원 Parser 대상
+  - Linux x86-64
+  - Windows x86-64
+  - macOS Apple Silicon
+  - macOS Intel
+
+Docker 배포는 사용하지 않습니다. Python과 Rust 설치 여부는 다음 명령으로
+확인할 수 있습니다.
 
 ```shell
-python3 scripts/build_parser.py --target x86_64-unknown-linux-gnu
+python3.12 --version
+rustc --version
+cargo --version
 ```
 
-The `Build parser binaries` GitHub Actions workflow builds and tests native
-bundles for Linux x86-64, Windows x86-64, macOS Arm64, and macOS x86-64. Each
-artifact is uploaded as a tar.gz so executable permissions survive download.
-After all four builds pass, the workflow assembles them into one installable
-Python wheel; the runtime loads only the bundle matching the host platform.
+## 로컬 개발 환경 구성
 
-Run the verified binary from Python without invoking a shell:
+저장소 루트에서 Python 3.12 가상환경을 만들고 활성화합니다.
+
+macOS 또는 Linux:
+
+```shell
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+```
+
+Windows PowerShell:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+```
+
+현재 OS와 CPU에 맞는 Rust Parser를 빌드하여 Python 패키지 리소스에
+설치한 뒤 프로젝트를 설치합니다.
+
+```shell
+python scripts/build_parser.py
+python -m pip install -e .
+ntfs-af --help
+```
+
+`scripts/build_parser.py`는 생성한 실행 파일과 SHA-256 manifest를 다음
+경로에 배치합니다.
+
+```text
+src/ntfs_anti_forensics_detector/resources/parser/<rust-target>/
+```
+
+다른 Rust target을 로컬에 미리 설치했다면 다음처럼 지정할 수 있습니다.
+
+```shell
+rustup target add x86_64-unknown-linux-gnu
+python scripts/build_parser.py --target x86_64-unknown-linux-gnu
+```
+
+## Wheel 빌드와 설치
+
+현재 플랫폼용 Parser를 포함하는 Wheel은 다음 순서로 생성합니다.
+
+```shell
+python scripts/build_parser.py
+python -m pip wheel . --no-deps --wheel-dir dist
+python -m pip install dist/ntfs_anti_forensics_detector-*.whl
+```
+
+로컬에서 만든 Wheel에는 현재 빌드한 Parser target만 포함됩니다. 네 가지
+지원 target을 모두 포함한 배포 Wheel은 GitHub의 `Build parser binaries`
+Actions workflow에서 생성합니다.
+
+1. GitHub 저장소의 **Actions** 탭을 엽니다.
+2. **Build parser binaries** workflow를 선택합니다.
+3. **Run workflow**를 실행합니다.
+4. 모든 matrix job과 package job이 성공하면
+   `ntfs-anti-forensics-detector-wheel` artifact를 내려받습니다.
+5. artifact의 Wheel을 Python 3.12 환경에 설치합니다.
+
+```shell
+python3.12 -m pip install ntfs_anti_forensics_detector-*.whl
+ntfs-af --help
+```
+
+배포 Wheel에는 지원 플랫폼별 Parser와 Hiding, Wiping, Timestomping 모델
+번들이 패키지 리소스로 포함됩니다. 실행 시 현재 플랫폼과 일치하는 Parser만
+선택하고 manifest와 파일 SHA-256을 검증합니다.
+
+## 입력 준비
+
+도구에는 디스크 이미지 자체가 아니라 이미지에서 확보한 다음 세 NTFS
+아티팩트가 필요합니다.
+
+```text
+$MFT
+$UsnJrnl의 $J 스트림
+$LogFile
+```
+
+세 입력은 서로 다른 비어 있지 않은 일반 파일이어야 합니다. 입력 파일은
+읽기 전용으로 사용하며, Parser 실행 전후의 크기와 SHA-256을 비교합니다.
+
+셸에서 `$`는 변수 기호로 해석될 수 있으므로 경로를 따옴표로 감싸는 것을
+권장합니다.
+
+## 사용 방법
+
+### 대화형 실행
+
+```shell
+ntfs-af
+```
+
+화면 안내에 따라 `$MFT`, `$J`, `$LogFile`, 출력 루트 경로를 차례로 입력한
+후 최종 확인 단계에서 분석을 승인합니다. 파일을 터미널에 끌어다 놓아 경로를
+입력할 수도 있습니다.
+
+### 직접 옵션 실행
+
+```shell
+ntfs-af \
+  -m '/evidence/$MFT' \
+  -j '/evidence/$J' \
+  -l '/evidence/$LogFile' \
+  -o '/analysis/output'
+```
+
+직접 옵션 실행에서도 입력 요약과 최종 확인 과정이 표시됩니다. `-m`, `-j`,
+`-l`, `-o`는 모두 지정하거나 모두 생략해야 하며, 확인 입력을 위해 대화형
+TTY에서 실행해야 합니다.
+
+| 옵션 | 의미 |
+|---|---|
+| `-m` | `$MFT` 파일 경로 |
+| `-j` | `$UsnJrnl:$J` 파일 경로 |
+| `-l` | `$LogFile` 파일 경로 |
+| `-o` | 분석별 디렉터리를 생성할 출력 루트 |
+| `--help` | 도움말 출력 |
+
+## 진행 상태와 탐지 결과
+
+분석 중에는 다음 7단계 상태가 순서대로 출력됩니다.
+
+```text
+1. Input Validation
+2. Parsing
+3. CSV Validation
+4. Database Load
+5. Feature Extraction
+6. Model Inference
+7. Result Generation
+```
+
+각 모델은 파일 단위로 `DETECTED` 또는 `NOT DETECTED`를 반환하며 터미널에는
+Hiding, Wiping, Timestomping 순서로 표시됩니다.
+
+```text
+HIDING: entry=47 filename=carrier_1.txt DETECTED
+WIPING: entry=6 filename=$Bitmap NOT DETECTED
+TIMESTOMPING: entry=39 filename=normal_1.dat DETECTED
+```
+
+한 모델이 실패하면 성공한 모델의 결과는 계속 출력하고 전체 실행을 부분 성공으로
+처리합니다. 0행 Feature Parquet도 해당 모델만 실패하며 다른 모델은 계속
+실행합니다. 세 모델이 모두 실패하면 전체 분석이 실패합니다.
+
+## 출력 구조
+
+출력 루트 아래에 매 실행마다 고유한 `analysis_id` 디렉터리가 생성됩니다.
+
+```text
+<output-root>/<YYYYMMDD-HHMMSS-8hex>/
+├── parsed/
+│   ├── mft.csv
+│   ├── usn.csv
+│   └── logfile.csv
+├── features/
+│   ├── hiding.parquet
+│   ├── wiping.parquet
+│   └── timestomping.parquet
+├── NTFS_Anti_Forensics_Detector.duckdb
+└── result.csv
+```
+
+기존 출력 루트는 사용할 수 있지만 기존 `analysis_id` 디렉터리나 결과 파일을
+덮어쓰지 않습니다. 분석 DB에는 단계, 최종 상태, 시작·종료 시각, 결과 경로,
+모델 성공·실패 수와 오류 메시지가 저장됩니다.
+
+`result.csv`의 열은 과제 지침에 따라 다음 세 개로 고정됩니다.
+
+```csv
+entry,filename,label
+47,carrier_1.txt,Hiding
+6,$Bitmap,Wiping
+```
+
+CSV에는 `DETECTED` 행만 기록하며 `label` 값은 `Hiding`, `Wiping`,
+`Timestomping` 중 하나입니다. `NOT DETECTED` 행은 터미널에는 표시하지만
+CSV에는 기록하지 않습니다.
+
+## 종료 코드
+
+| 코드 | 의미 |
+|---:|---|
+| `0` | 세 모델을 포함한 분석 성공 |
+| `1` | 파이프라인 실행 실패 |
+| `2` | 옵션 또는 입력 경로 오류 |
+| `3` | 일부 모델만 성공 |
+| `4` | 입력 무결성 변경 감지 |
+| `130` | 사용자가 취소하거나 인터럽트 발생 |
+
+## 테스트
+
+Python 전체 테스트:
+
+```shell
+python -m unittest discover -s tests -p 'test_*.py'
+```
+
+Rust Parser 테스트:
+
+```shell
+cargo test --manifest-path native/AdvancedParser/Cargo.toml
+```
+
+Wheel 빌드 검증:
+
+```shell
+python scripts/build_parser.py
+python -m pip wheel . --no-deps --wheel-dir dist
+python -m pip install --force-reinstall dist/ntfs_anti_forensics_detector-*.whl
+ntfs-af --help
+```
+
+## Python API
+
+Parser만 직접 실행할 수 있습니다.
 
 ```python
 from ntfs_anti_forensics_detector.parsing import run_parser
@@ -34,48 +268,30 @@ result = run_parser(
 )
 ```
 
-The output directory must not already exist. It becomes visible only after all
-three CSV headers pass the parser contract and the input size/SHA-256 values are
-unchanged after parsing.
-
-## Packaged model bundles
-
-The Hiding, Wiping, and Timestomping model bundles are included in the wheel as
-package resources. Resolve a bundle through the integrity-checking context
-manager before passing its files to a model Adapter:
+전체 파이프라인은 검증된 `ArtifactPaths`와 오케스트레이터로 실행합니다.
 
 ```python
-from ntfs_anti_forensics_detector.detectors import open_packaged_model_bundle
+from ntfs_anti_forensics_detector.intake import ArtifactPaths
+from ntfs_anti_forensics_detector.orchestrator import run_analysis
 
-with open_packaged_model_bundle("hiding") as bundle:
-    print(bundle.model_path)
-    print(bundle.feature_names)
-```
-
-The resolver validates the manifest, Feature order, preprocessing contract, and
-SHA-256 values without deserializing the model.
-
-Run the three file-level model Adapters sequentially with one Feature Parquet
-per detector:
-
-```python
-from pathlib import Path
-
-from ntfs_anti_forensics_detector.detectors import (
-    ModelParquetInputs,
-    run_model_inference,
-)
-
-result = run_model_inference(
-    ModelParquetInputs(
-        hiding=Path("features/hiding.parquet"),
-        wiping=Path("features/wiping.parquet"),
-        timestomping=Path("features/timestomping.parquet"),
+result = run_analysis(
+    ArtifactPaths(
+        mft="/evidence/$MFT",
+        j="/evidence/$J",
+        logfile="/evidence/$LogFile",
+        output="/analysis/output",
     )
 )
+print(result.report.path)
 ```
 
-Each successful row retains `analysis_id`, `entry_number`, `sequence_number`,
-and `filename`, and its label is the model's validated 0/1 output. A zero-row
-Parquet fails only its detector; the other models continue in Hiding, Wiping,
-Timestomping order.
+## 현재 확인된 제한 사항
+
+현재 Wiping Feature 후보는 MFT Feature 행을 기준으로 USN·LogFile을
+LEFT JOIN합니다. 따라서 USN에는 존재하지만 현재 MFT에 정확한 파일 키가 없는
+삭제·재사용 파일은 `wiping.parquet`에 포함되지 않을 수 있습니다. 이는 모델의
+`NOT DETECTED` 판정이 아니라 모델 입력 행이 생성되지 않은 경우입니다.
+
+Wiping 학습 파이프라인과 동일하게 MFT·USN·LogFile 후보를 UNION한 뒤 각
+아티팩트를 LEFT JOIN하는 방식으로 수정할 예정입니다. 해당 수정 전 결과를
+해석할 때 MFT 미관측 Wiping 파일의 평가 누락 가능성을 고려해야 합니다.
