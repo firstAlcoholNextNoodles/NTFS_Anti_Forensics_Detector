@@ -4,14 +4,26 @@ from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest.mock import MagicMock, patch
 
 from ntfs_anti_forensics_detector.cli.main import (
     EXIT_CANCELLED,
     EXIT_FAILURE,
+    EXIT_INTEGRITY,
+    EXIT_PARTIAL,
     EXIT_SUCCESS,
     EXIT_USAGE,
+    _run_cli_analysis,
     main,
+)
+from ntfs_anti_forensics_detector.intake import ArtifactPaths
+from ntfs_anti_forensics_detector.orchestrator import (
+    AnalysisOutcome,
+    AnalysisPipelineError,
+    AnalysisStage,
+    pending_progress,
 )
 
 
@@ -137,21 +149,23 @@ class MainTests(unittest.TestCase):
 
             self.assertEqual(result, EXIT_CANCELLED)
 
-    def test_default_runtime_reports_pipeline_not_connected(self) -> None:
+    def test_default_runtime_invokes_orchestrator_handler(self) -> None:
         with TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
             mft, j, logfile = self._files(root)
-            error = StringIO()
+            with patch(
+                "ntfs_anti_forensics_detector.cli.main._run_cli_analysis",
+                return_value=EXIT_SUCCESS,
+            ) as handler:
+                result = main(
+                    self._arguments(mft, j, logfile, root / "output"),
+                    input_stream=TTYStringIO("y\n"),
+                    output_stream=StringIO(),
+                    error_stream=StringIO(),
+                )
 
-            result = main(
-                self._arguments(mft, j, logfile, root / "output"),
-                input_stream=TTYStringIO("y\n"),
-                output_stream=StringIO(),
-                error_stream=error,
-            )
-
-            self.assertEqual(result, EXIT_FAILURE)
-            self.assertIn("파이프라인이 아직 연결되지 않았습니다", error.getvalue())
+            self.assertEqual(result, EXIT_SUCCESS)
+            handler.assert_called_once()
 
     def test_help_exposes_only_short_path_options(self) -> None:
         help_output = StringIO()
@@ -162,6 +176,55 @@ class MainTests(unittest.TestCase):
         self.assertEqual(result, EXIT_SUCCESS)
         self.assertIn("-m MFT_PATH", rendered)
         self.assertNotIn("--mft", rendered)
+
+    def test_cli_adapter_maps_partial_outcome_to_exit_three(self) -> None:
+        presenter = MagicMock()
+        paths = ArtifactPaths(
+            Path("MFT"),
+            Path("J"),
+            Path("LogFile"),
+            Path("output"),
+        )
+        pipeline_result = SimpleNamespace(
+            outcome=AnalysisOutcome.PARTIAL,
+            inference=object(),
+            report=SimpleNamespace(path=Path("result.csv")),
+        )
+
+        with patch(
+            "ntfs_anti_forensics_detector.cli.main.run_analysis",
+            return_value=pipeline_result,
+        ):
+            result = _run_cli_analysis(paths, presenter)
+
+        self.assertEqual(result, EXIT_PARTIAL)
+        presenter.show_detection_results.assert_called_once()
+
+    def test_cli_adapter_maps_integrity_failure_to_exit_four(self) -> None:
+        presenter = MagicMock()
+        paths = ArtifactPaths(
+            Path("MFT"),
+            Path("J"),
+            Path("LogFile"),
+            Path("output"),
+        )
+        error = AnalysisPipelineError(
+            "input changed",
+            analysis_id="analysis-1",
+            stage=AnalysisStage.PARSING,
+            workspace=None,
+            progress=pending_progress(),
+            integrity_failure=True,
+        )
+
+        with patch(
+            "ntfs_anti_forensics_detector.cli.main.run_analysis",
+            side_effect=error,
+        ):
+            result = _run_cli_analysis(paths, presenter)
+
+        self.assertEqual(result, EXIT_INTEGRITY)
+        presenter.show_error.assert_called_once_with(EXIT_INTEGRITY, error)
 
 
 if __name__ == "__main__":

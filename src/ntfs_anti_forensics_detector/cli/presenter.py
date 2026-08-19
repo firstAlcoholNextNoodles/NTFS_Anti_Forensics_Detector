@@ -8,6 +8,7 @@ from typing import TextIO
 
 from ntfs_anti_forensics_detector.intake import ArtifactPaths
 from ntfs_anti_forensics_detector.orchestrator import StageProgress
+from ntfs_anti_forensics_detector.detectors import ModelInferenceRunResult
 
 from .sanitization import pad_text, sanitize_text, truncate_text
 
@@ -60,6 +61,29 @@ class ConsolePresenter:
 
     def show_notice(self, message: object) -> None:
         self._output_line(message)
+
+    def show_detection_results(self, inference: ModelInferenceRunResult) -> None:
+        """Render every successful file-level label and isolated model failures."""
+
+        self._output_line()
+        self._output_line("탐지 결과")
+        successful = {item.technique: item for item in inference.results}
+        failures = {item.technique: item for item in inference.failures}
+        for technique in ("hiding", "wiping", "timestomping"):
+            result = successful.get(technique)
+            if result is not None:
+                for row in result.rows:
+                    self._output_line(
+                        f"{technique.upper()}: entry={row.entry_number} "
+                        f"filename={row.filename} {row.label.display}"
+                    )
+                continue
+            failure = failures.get(technique)
+            if failure is not None:
+                self._output_line(
+                    f"{technique.upper()}: FAILED ({failure.stage}) "
+                    f"{failure.message}"
+                )
 
     def show_error(self, exit_code: int, message: object) -> None:
         safe_message = sanitize_text(message)

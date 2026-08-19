@@ -43,18 +43,27 @@ def _write_feature_parquet(
     technique: str,
     *,
     include_row: bool,
+    filename: str | None = "default",
 ) -> None:
     feature_columns = ",\n                ".join(
         f"0.0::FLOAT AS {_quote_identifier(name)}"
         for name in _feature_names(technique)
     )
     where_clause = "" if include_row else "WHERE FALSE"
+    filename_sql = (
+        "NULL::VARCHAR"
+        if filename is None
+        else _quote_string(
+            f"{technique}.txt" if filename == "default" else filename
+        )
+        + "::VARCHAR"
+    )
     query = f"""
         SELECT
             'analysis-001'::VARCHAR AS analysis_id,
             42::UBIGINT AS entry_number,
             7::UINTEGER AS sequence_number,
-            '{technique}.txt'::VARCHAR AS filename,
+            {filename_sql} AS filename,
             {feature_columns}
         {where_clause}
     """
@@ -178,3 +187,17 @@ class ModelInferenceTests(unittest.TestCase):
 
         self.assertEqual(raised.exception.stage, "empty_input")
         self.assertEqual(raised.exception.technique, "hiding")
+
+    def test_missing_filename_is_preserved_as_empty_text(self) -> None:
+        with TemporaryDirectory() as temporary_directory:
+            parquet_path = Path(temporary_directory) / "hiding.parquet"
+            _write_feature_parquet(
+                parquet_path,
+                "hiding",
+                include_row=True,
+                filename=None,
+            )
+
+            result = run_technique_inference("hiding", parquet_path)
+
+        self.assertEqual(result.rows[0].filename, "")

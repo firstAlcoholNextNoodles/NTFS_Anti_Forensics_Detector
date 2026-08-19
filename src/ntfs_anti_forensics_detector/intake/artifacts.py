@@ -63,9 +63,13 @@ def validate_artifact_paths(
         raise ArtifactValidationError(
             f"출력 경로를 해석할 수 없습니다: {output_path}"
         ) from error
-    if output_path.exists() or output_path.is_symlink():
+    if output_path.is_symlink():
         raise ArtifactValidationError(
-            f"출력 경로가 이미 존재합니다: {output_path}"
+            f"출력 루트가 심볼릭 링크입니다: {output_path}"
+        )
+    if output_path.exists() and not output_path.is_dir():
+        raise ArtifactValidationError(
+            f"출력 루트가 디렉터리가 아닙니다: {output_path}"
         )
 
     return ArtifactPaths(

@@ -559,6 +559,22 @@ def _required_integer(value: object, *, field: str, technique: str) -> int:
     return converted
 
 
+def _filename_text(value: object, *, technique: str) -> str:
+    """Preserve a missing parser filename as an empty report field."""
+
+    try:
+        import pandas as pd
+    except ImportError as error:
+        raise _inference_error(
+            "pandas is required for result validation",
+            stage="runtime_dependency",
+            technique=technique,
+        ) from error
+    if pd.isna(value):
+        return ""
+    return str(value)
+
+
 def _build_results(frame, labels, *, technique: str) -> tuple[FileDetectionResult, ...]:
     results: list[FileDetectionResult] = []
     seen_keys: set[tuple[str, int, int]] = set()
@@ -591,11 +607,7 @@ def _build_results(frame, labels, *, technique: str) -> tuple[FileDetectionResul
             field="sequence_number",
             technique=technique,
         )
-        filename = _required_text(
-            row_values[3],
-            field="filename",
-            technique=technique,
-        )
+        filename = _filename_text(row_values[3], technique=technique)
         key = (analysis_id, entry_number, sequence_number)
         if key in seen_keys:
             raise _inference_error(
