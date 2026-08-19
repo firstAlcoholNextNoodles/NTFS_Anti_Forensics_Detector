@@ -1,0 +1,8 @@
+{
+  "input_dtype": "float32",
+  "infinite_values": "replace_with_nan",
+  "missing_values": "SimpleImputer(strategy=median, keep_empty_features=True)",
+  "row_resampling": "none; original row distribution preserved",
+  "class_weight": "balanced_subsample",
+  "threshold": 0.5
+}

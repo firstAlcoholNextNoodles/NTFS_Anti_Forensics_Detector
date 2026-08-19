@@ -1,0 +1,50 @@
+{
+  "bundle_version": "v1",
+  "technique": "wiping",
+  "feature_set": "ntfs-integrated-wiping-38-v1",
+  "feature_schema_version": "wiping-feature-v1",
+  "source_artifacts": [
+    "MFT",
+    "UsnJrnl_J",
+    "LogFile"
+  ],
+  "prediction_unit": "file",
+  "model_runtime": "xgboost-python",
+  "runtime_version": "3.4.0",
+  "python_version": "3.12.13",
+  "scikit_learn_version": "1.6.1",
+  "model_file": "model.ubj",
+  "feature_schema_file": "feature_schema.json",
+  "preprocessing_file": "preprocessing.json",
+  "raw_feature_count": 38,
+  "model_input_count": 64,
+  "decision_threshold": 0.5,
+  "output_type": "binary_label",
+  "detect_label": "Detect",
+  "not_detect_label": "Not Detect",
+  "positive_class": 1,
+  "training_rows": 5483,
+  "training_parameters": {
+    "n_estimators": 833,
+    "max_depth": 2,
+    "min_child_weight": 0.75,
+    "learning_rate": 0.046,
+    "subsample": 0.73,
+    "colsample_bytree": 0.6,
+    "gamma": 1.53,
+    "reg_alpha": 4e-05,
+    "reg_lambda": 0.26,
+    "max_bin": 128
+  },
+  "files": {
+    "model.ubj": {
+      "sha256": "1a155018d09d34029177127bc05db72903168fb2e51697944e6e7215595970f8"
+    },
+    "feature_schema.json": {
+      "sha256": "0fa4feafc4ee6f5526dccefbcd2d03aa13d603b5397201c51c74b42c537bcace"
+    },
+    "preprocessing.json": {
+      "sha256": "b0a27f784a40cc6a5a01f849aa0f76e31027cc1fac0d7babaf8f4e0fbe0cccc7"
+    }
+  }
+}

@@ -1,0 +1,24 @@
+[package]
+name = "ntfs_af_full"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.74"
+description = "Complete NTFS parser ($MFT / $UsnJrnl / $LogFile, lossless)"
+license = "MIT"
+
+[lib]
+name = "ntfs_af_full"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ntfs_af_full"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

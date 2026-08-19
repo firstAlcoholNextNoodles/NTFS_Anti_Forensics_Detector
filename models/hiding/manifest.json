@@ -1,0 +1,101 @@
+{
+  "bundle_version": "v2",
+  "technique": "hiding",
+  "feature_set": "ntfs-integrated-hiding-25-v2",
+  "feature_schema_version": 1,
+  "source_artifacts": [
+    "MFT",
+    "UsnJrnl_J",
+    "LogFile"
+  ],
+  "prediction_unit": "file",
+  "model_feature_columns": [
+    "hiding_ads_any_nonresident",
+    "hiding_ads_content_entropy",
+    "hiding_ads_count",
+    "hiding_ads_on_directory",
+    "hiding_ads_to_main_size_ratio",
+    "hiding_ads_total_size",
+    "hiding_attr_hidden",
+    "hiding_attr_hidden_and_system",
+    "hiding_attr_si_fn_mismatch_count",
+    "hiding_attr_system",
+    "hiding_attribute_count",
+    "hiding_cross_ads_usn_consistency",
+    "hiding_cross_artifact_presence_count",
+    "hiding_cross_attr_usn_consistency",
+    "hiding_ea_size",
+    "hiding_has_extended_attribute",
+    "hiding_log_attribute_add_count",
+    "hiding_mft_record_slack_size",
+    "hiding_mft_slack_byte_entropy",
+    "hiding_mft_slack_nonzero_ratio",
+    "hiding_mft_slack_nonzero_run_max",
+    "hiding_usn_basic_info_change_count",
+    "hiding_usn_create_to_ads_delay",
+    "hiding_usn_ea_change_count",
+    "hiding_usn_named_data_event_count"
+  ],
+  "model_runtime": "scikit-learn-python",
+  "runtime_version": "1.6.1",
+  "python_version": "3.12.13",
+  "numpy_version": "2.0.2",
+  "pandas_version": "2.2.3",
+  "scikit_learn_version": "1.6.1",
+  "joblib_version": "1.5.3",
+  "model_file": "model.joblib",
+  "feature_schema_file": "feature_schema.json",
+  "preprocessing_file": "preprocessing.json",
+  "raw_feature_count": 25,
+  "model_input_count": 25,
+  "decision_threshold": 0.5,
+  "output_type": "binary_label",
+  "detect_label": "Detect",
+  "not_detect_label": "Not Detect",
+  "positive_class": 1,
+  "target": "suspicious_use",
+  "created_at_utc": "2026-08-18T20:34:28.785482+00:00",
+  "seed": 42,
+  "model_type": "Pipeline(SimpleImputer + RandomForestClassifier)",
+  "serialization": "joblib",
+  "training_rows": 25005,
+  "training_class_counts": {
+    "0": 21260,
+    "1": 3745
+  },
+  "training_parameters": {
+    "n_estimators": 450,
+    "max_depth": 12,
+    "min_samples_leaf": 2,
+    "min_samples_split": 8,
+    "max_features": 0.4,
+    "bootstrap": true,
+    "class_weight": "balanced_subsample"
+  },
+  "row_resampling": "none",
+  "test_metrics": {
+    "dataset": "TEST",
+    "accuracy": 0.9883351997013811,
+    "precision": 0.9181159420289855,
+    "recall": 0.9906176700547302,
+    "f1": 0.9529898458066942,
+    "roc_auc": 0.9996612654446926,
+    "average_precision": 0.997751227681571,
+    "tn": 9324,
+    "fp": 113,
+    "fn": 12,
+    "tp": 1267,
+    "negative_fpr": 0.01197414432552718
+  },
+  "files": {
+    "model.joblib": {
+      "sha256": "0692d5fb49662e063d78394795d3c6a2378a8eea8b959b534ad56235e074f708"
+    },
+    "feature_schema.json": {
+      "sha256": "8e87632cf05a0f8e2ac5cabee674ce963ceb0c912c845b49f610e48e91860808"
+    },
+    "preprocessing.json": {
+      "sha256": "36ff738e115c6d8c8d55ec402882f1630e8e7a665821db07baadaabe993ec0b2"
+    }
+  }
+}
