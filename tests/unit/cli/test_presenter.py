@@ -1,9 +1,17 @@
 """Snapshot-style tests for terminal progress and error rendering."""
 
 from io import StringIO
+from pathlib import Path
 import unittest
 
 from ntfs_anti_forensics_detector.cli.presenter import ConsolePresenter
+from ntfs_anti_forensics_detector.detectors import (
+    DetectionLabel,
+    FileDetectionResult,
+    ModelInferenceRunResult,
+    TechniqueInferenceFailure,
+    TechniqueInferenceResult,
+)
 from ntfs_anti_forensics_detector.orchestrator import (
     AnalysisStage,
     StageProgress,
@@ -35,6 +43,42 @@ class PresenterTests(unittest.TestCase):
         presenter.show_error(2, "bad\x1b[31m")
 
         self.assertEqual(error.getvalue(), "오류 [종료 코드 2]: bad\\x1b[31m\n")
+
+    def test_renders_file_results_and_isolated_failure(self) -> None:
+        output = StringIO()
+        presenter = ConsolePresenter(output, StringIO(), width=160)
+        inference = ModelInferenceRunResult(
+            results=(
+                TechniqueInferenceResult(
+                    technique="hiding",
+                    parquet_path=Path("hiding.parquet"),
+                    rows=(
+                        FileDetectionResult(
+                            analysis_id="analysis-1",
+                            entry_number=42,
+                            sequence_number=1,
+                            filename="sample.txt",
+                            technique="hiding",
+                            label=DetectionLabel.DETECTED,
+                        ),
+                    ),
+                ),
+            ),
+            failures=(
+                TechniqueInferenceFailure(
+                    technique="wiping",
+                    parquet_path=Path("wiping.parquet"),
+                    stage="empty_input",
+                    message="zero rows",
+                ),
+            ),
+        )
+
+        presenter.show_detection_results(inference)
+
+        rendered = output.getvalue()
+        self.assertIn("HIDING: entry=42 filename=sample.txt DETECTED", rendered)
+        self.assertIn("WIPING: FAILED (empty_input) zero rows", rendered)
 
 
 if __name__ == "__main__":

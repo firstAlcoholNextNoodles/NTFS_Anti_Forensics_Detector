@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum, IntEnum
 
@@ -59,6 +60,80 @@ class StageProgress:
             raise ValueError(
                 "Parser 실행 중에는 아티팩트별 완료 상태를 표시할 수 없습니다."
             )
+
+
+ProgressCallback = Callable[[str, tuple[StageProgress, ...]], None]
+
+
+class ProgressTracker:
+    """Enforce monotonic stage transitions and publish immutable snapshots."""
+
+    def __init__(
+        self,
+        analysis_id: str,
+        callback: ProgressCallback | None = None,
+    ) -> None:
+        self.analysis_id = analysis_id
+        self.callback = callback
+        self._progress = {
+            stage: StageProgress(stage, StageStatus.PENDING)
+            for stage in AnalysisStage
+        }
+
+    @property
+    def snapshot(self) -> tuple[StageProgress, ...]:
+        return tuple(self._progress[stage] for stage in AnalysisStage)
+
+    def _publish(self) -> None:
+        if self.callback is not None:
+            self.callback(self.analysis_id, self.snapshot)
+
+    def start(self, stage: AnalysisStage) -> None:
+        current = self._progress[stage]
+        if current.status is not StageStatus.PENDING:
+            raise ValueError(f"Stage {stage.name} is not pending")
+        if any(
+            item.status is StageStatus.RUNNING
+            for item in self._progress.values()
+        ):
+            raise ValueError("Only one analysis stage can be running")
+        earlier = tuple(item for item in AnalysisStage if item.value < stage.value)
+        if any(
+            self._progress[item].status
+            not in {StageStatus.COMPLETED, StageStatus.WARNING}
+            for item in earlier
+        ):
+            raise ValueError(f"Earlier stages are not complete before {stage.name}")
+        self._progress[stage] = StageProgress(stage, StageStatus.RUNNING)
+        self._publish()
+
+    def finish(
+        self,
+        stage: AnalysisStage,
+        status: StageStatus = StageStatus.COMPLETED,
+        details: tuple[str, ...] = (),
+    ) -> None:
+        if status not in {
+            StageStatus.COMPLETED,
+            StageStatus.WARNING,
+            StageStatus.FAILED,
+            StageStatus.CANCELLED,
+        }:
+            raise ValueError(f"Invalid terminal stage status: {status}")
+        if self._progress[stage].status is not StageStatus.RUNNING:
+            raise ValueError(f"Stage {stage.name} is not running")
+        self._progress[stage] = StageProgress(stage, status, details)
+        if status in {StageStatus.FAILED, StageStatus.CANCELLED}:
+            for later in AnalysisStage:
+                if (
+                    later.value > stage.value
+                    and self._progress[later].status is StageStatus.PENDING
+                ):
+                    self._progress[later] = StageProgress(
+                        later,
+                        StageStatus.SKIPPED,
+                    )
+        self._publish()
 
 
 def pending_progress() -> tuple[StageProgress, ...]:

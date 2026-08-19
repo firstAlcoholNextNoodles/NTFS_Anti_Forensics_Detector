@@ -1,4 +1,4 @@
-"""Command-line entry point for the UI-only implementation."""
+"""Command-line entry point for the complete analysis pipeline."""
 
 from __future__ import annotations
 
@@ -13,6 +13,11 @@ from ntfs_anti_forensics_detector.intake import (
     ArtifactValidationError,
     validate_artifact_paths,
 )
+from ntfs_anti_forensics_detector.orchestrator import (
+    AnalysisOutcome,
+    AnalysisPipelineError,
+    run_analysis,
+)
 
 from .presenter import ConsolePresenter
 from .prompts import PromptCancelled, collect_paths, confirm_analysis
@@ -25,6 +30,21 @@ EXIT_INTEGRITY = 4
 EXIT_CANCELLED = 130
 
 AnalysisHandler = Callable[[ArtifactPaths, ConsolePresenter], int]
+
+
+def _run_cli_analysis(paths: ArtifactPaths, presenter: ConsolePresenter) -> int:
+    """Connect the UI to the orchestrator while preserving stable exit codes."""
+
+    try:
+        result = run_analysis(paths, progress_callback=presenter.show_progress)
+    except AnalysisPipelineError as error:
+        exit_code = EXIT_INTEGRITY if error.integrity_failure else EXIT_FAILURE
+        presenter.show_error(exit_code, error)
+        return exit_code
+
+    presenter.show_detection_results(result.inference)
+    presenter.show_notice(f"Result CSV: {result.report.path}")
+    return EXIT_PARTIAL if result.outcome is AnalysisOutcome.PARTIAL else EXIT_SUCCESS
 
 
 def build_argument_parser() -> argparse.ArgumentParser:
@@ -71,7 +91,7 @@ def main(
     error_stream: TextIO | None = None,
     analysis_handler: AnalysisHandler | None = None,
 ) -> int:
-    """Run the CLI UI. Analysis remains injectable until orchestration is connected."""
+    """Collect confirmed inputs and run the injected or default orchestrator."""
 
     stdin = input_stream or sys.stdin
     stdout = output_stream or sys.stdout
@@ -111,14 +131,8 @@ def main(
             presenter.show_cancelled()
             return EXIT_CANCELLED
 
-        if analysis_handler is None:
-            presenter.show_error(
-                EXIT_FAILURE,
-                "분석 파이프라인이 아직 연결되지 않았습니다.",
-            )
-            return EXIT_FAILURE
-
-        result = analysis_handler(paths, presenter)
+        handler = analysis_handler or _run_cli_analysis
+        result = handler(paths, presenter)
         return int(result)
     except ArtifactValidationError as error:
         presenter.show_error(EXIT_USAGE, error)
