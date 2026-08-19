@@ -1,0 +1,71 @@
+{
+  "bundle_version": "v1",
+  "technique": "timestomping",
+  "feature_set": "ntfs-integrated-timestomping-20-v1",
+  "feature_schema_version": "timestomping-feature-v1",
+  "source_artifacts": [
+    "MFT",
+    "UsnJrnl_J",
+    "LogFile"
+  ],
+  "prediction_unit": "file",
+  "model_feature_columns": [
+    "mft_si_fn_created_abs_ns",
+    "mft_si_fn_created_delta_ns",
+    "mft_si_fn_modified_abs_ns",
+    "mft_si_fn_modified_delta_ns",
+    "mft_si_fn_entry_modified_abs_ns",
+    "mft_si_fn_entry_modified_delta_ns",
+    "usn_basic_created_delta_ns",
+    "usn_basic_created_abs_ns",
+    "usn_basic_modified_delta_ns",
+    "usn_basic_modified_abs_ns",
+    "usn_basic_entry_modified_delta_ns",
+    "usn_basic_entry_modified_abs_ns",
+    "usn_si_future_count",
+    "usn_si_past_count",
+    "log_si_candidate_count",
+    "log_si_max_forward_ns",
+    "log_si_max_backward_ns",
+    "log_si_max_abs_ns",
+    "log_si_forward_field_count",
+    "log_si_backward_field_count"
+  ],
+  "model_runtime": "xgboost-python",
+  "runtime_version": "3.4.0",
+  "python_version": "3.12.13",
+  "scikit_learn_version": "1.6.1",
+  "model_file": "model.ubj",
+  "feature_schema_file": "feature_schema.json",
+  "preprocessing_file": "preprocessing.json",
+  "raw_feature_count": 20,
+  "model_input_count": 20,
+  "decision_threshold": 0.5,
+  "output_type": "binary_label",
+  "detect_label": "Detect",
+  "not_detect_label": "Not Detect",
+  "positive_class": 1,
+  "training_rows": 9292,
+  "training_parameters": {
+    "n_estimators": 1012,
+    "max_depth": 6,
+    "min_child_weight": 2,
+    "learning_rate": 0.04,
+    "subsample": 0.9,
+    "colsample_bytree": 0.8,
+    "gamma": 0.1,
+    "reg_alpha": 0.07,
+    "reg_lambda": 6
+  },
+  "files": {
+    "model.ubj": {
+      "sha256": "35ccdcd923419fef36b0dd867c80735b26e18874817de842c90fa29728b7c9d1"
+    },
+    "feature_schema.json": {
+      "sha256": "366134b761c79985b67d806e08a93dbd183666251cbe955ee52c174a45555416"
+    },
+    "preprocessing.json": {
+      "sha256": "6d88536a5513b8d3c4324ded6089757230acf984728766b7f49cc1be70ec28c2"
+    }
+  }
+}

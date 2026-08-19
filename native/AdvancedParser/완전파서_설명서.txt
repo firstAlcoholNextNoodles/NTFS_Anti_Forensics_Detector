@@ -1,0 +1,279 @@
+====================================================================
+ 완전 NTFS 파서 (ntfs_af_full) — 통합 설명서
+ 대상: $MFT / $UsnJrnl:$J / $LogFile   |   출력: 정규화 CSV 12개
+--------------------------------------------------------------------
+ * 이 문서는 아래 5개 문서를 하나로 합친 통합본이다:
+   전체항목_설명 / MFT·USN·LogFile 중첩구조 / 출력형식 결정노트
+====================================================================
+
+■ 이 문서의 목적
+완전 파서가 뽑는 12개 CSV의 "모든 컬럼"이 무엇이고 왜 뽑는지, 표가 왜
+여러 개로 나뉘는지(중첩 구조), 왜 CSV 형식인지(출력형식 배경)를 정리한다.
+
+■ 설계 원칙 3가지
+ 1) 손실 없음   : 원본 바이트 보존(hex 컬럼)까지 포함해 전부 뽑는다.
+ 2) 정규화      : 원본이 중첩(1개 안에 N개)이므로 CSV로 담으면 부모/자식
+                  표로 갈라지는 것이 필연이다. 조인 키로 원구조 복원.
+ 3) 원시값+해석 : 비트플래그·op 코드는 원시값과 해석 이름을 함께 둔다.
+
+■ 실행 (한 번에 12개 전부 생성)
+   ntfs_af_full  <MFT.bin>  <UsnJrnl_J.bin>  <LogFile.bin>  <출력폴더>
+   * 없는 아티팩트는 그 자리에 "-" 를 넣으면 건너뛴다.
+
+■ 조인 키 요약
+   MFT      : (entry_number, sequence_number) [+ attribute_id]
+   USN      : (usn)
+   LogFile  : (lsn)
+
+
+====================================================================
+[0] 출력 형식 결정 배경 (왜 JSONL이 아니라 CSV 여러 장인가)
+====================================================================
+완전 파싱 결과는 중첩(속성·data run·extent·LCN 배열)을 갖는다.
+ - CSV는 "평평한 표"(칸 고정)라 한 줄에 가변 배열을 담을 수 없다.
+ - JSONL은 중첩을 그대로 한 줄에 담을 수 있어 1차 출력은 JSONL이었다.
+ - 그러나 CSV(엑셀 호환·범용성)를 원하면 중첩을 풀어 별도 표로 분리
+   (정규화)해야 한다. 이는 선택이 아니라 CSV의 구조적 제약이다.
+     · 단일 CSV로 "전부"      = 불가능 (중첩 때문)
+     · 여러 CSV로 나눠 "전부"  = 가능 (표를 조인 키로 이음)
+ - 여러 CSV로 나누는 것은 DB(DuckDB) 적재에도 정석이다. 각 CSV가 테이블
+   하나가 되고 조인 키로 원래 중첩 구조를 복원한다.
+     예: CREATE TABLE mft_record AS
+           SELECT * FROM read_csv_auto('mft_record.csv');
+
+
+====================================================================
+[A] MFT — 7개 표
+====================================================================
+원본 구조: 레코드 1개 → 속성 N개 → (속성별) data run N개 / $FN N개.
+
+--------------------------------------------------------------------
+A-1. mft_record.csv  (레코드 헤더, 1행=1레코드)  [19컬럼]
+--------------------------------------------------------------------
+ entry_number            레코드 번호(파일 식별)
+ sequence_number         재사용 카운터(엔트리 재활용 추적)
+ record_index            파일 내 물리 인덱스
+ signature               "FILE"/"BAAD"(손상)
+ log_file_sequence_number 이 레코드의 마지막 $LogFile LSN
+ hard_link_count         하드링크 수
+ in_use                  사용중 플래그(삭제 판별)
+ is_directory            디렉터리 여부
+ base_entry/base_sequence 확장레코드일 때 원본(base) 참조
+ is_extension_record     확장레코드 여부
+ used_size/allocated_size 실제 사용/할당 크기
+ fixup_valid             USA fixup 검증 통과 여부(무결성)
+ first_attribute_offset  첫 속성 오프셋
+ flags_raw               레코드 플래그 원시값
+ next_attribute_id       다음 부여될 속성 ID
+ attribute_count         이 레코드의 속성 개수
+ slack_hex               used~allocated 사이 슬랙 원본 바이트(잔존증거)
+
+--------------------------------------------------------------------
+A-2. mft_attribute.csv  (모든 속성, 1레코드:N)  [17컬럼]
+--------------------------------------------------------------------
+ entry_number,sequence_number,attribute_id   (조인 키)
+ type_code/type_name     속성 타입(0x10 $SI, 0x30 $FN, 0x80 $DATA ...)
+ name                    명명된 속성 이름(ADS 등)
+ non_resident            상주/비상주(데이터가 밖에 있는지)
+ flags                   압축/암호화/희소 플래그
+ size                    속성 크기
+ start_vcn/last_vcn      비상주 VCN 범위
+ allocated_size/real_size/initialized_size  비상주 크기 3종
+ compression_unit        압축 단위
+ data_run_count          이 속성의 data run 개수(자식표 개수)
+ resident_data_hex       상주 데이터 원본 바이트
+
+--------------------------------------------------------------------
+A-3. mft_standard_information.csv  ($SI, 1:1)  [14컬럼]
+--------------------------------------------------------------------
+ entry_number,sequence_number
+ created/modified/mft_modified/accessed   4대 타임스탬프($SI 계열)
+ file_attributes         파일 속성 비트
+ max_versions/version/class_id            버전 관리 필드
+ owner_id/security_id     보안/소유자 참조
+ quota_charged           쿼터 사용량
+ usn                     이 파일의 마지막 USN(→ 저널 연결)
+ * 타임스탬프 위변조(timestomping) 탐지의 한 축($SI vs $FN 비교)
+
+--------------------------------------------------------------------
+A-4. mft_file_name.csv  ($FN들, 1:N 네임스페이스별)  [13컬럼]
+--------------------------------------------------------------------
+ entry_number,sequence_number
+ parent_entry/parent_sequence   부모 디렉터리 참조(경로 복원)
+ namespace               POSIX/Win32/DOS/Win32&DOS
+ name                    파일명
+ created/modified/mft_modified/accessed  $FN 계열 타임스탬프
+ alloc_size/real_size    $FN에 기록된 크기
+ flags                   파일 속성 비트
+ * $FN 타임스탬프는 rename/move 시 갱신 → $SI와 대조해 timestomping 판별
+
+--------------------------------------------------------------------
+A-5. mft_data_run.csv  (클러스터 위치, 1속성:N)  [7컬럼]
+--------------------------------------------------------------------
+ entry_number,sequence_number,attribute_id   (부모 속성)
+ run_index               run 순번
+ vcn_start               가상 클러스터 시작
+ lcn_start               논리(디스크) 클러스터 시작
+ cluster_count           클러스터 개수
+ * 실제 파일 데이터가 디스크 어디에 있는지 → 카빙/복구 근거
+
+--------------------------------------------------------------------
+A-6. mft_attribute_detail.csv  (타입별 상세, 1속성:1)  [5컬럼]
+--------------------------------------------------------------------
+ entry_number,sequence_number,attribute_id,type_name
+ detail_json             타입별 세부값을 JSON 한 칸에 보존
+   - $OBJECT_ID : object_id/birth_volume/birth_object/domain (GUID)
+   - $VOLUME    : volume_name, volume_information(버전/플래그)
+   - $REPARSE   : reparse_tag, 데이터
+   - $EA        : EA 엔트리들
+   - $INDEX_ROOT: 인덱스 엔트리들
+   - $BITMAP    : 할당 비트열
+   - $SECURITY_DESCRIPTOR : 원본 hex
+ * 값이 "필드 묶음/배열"이라 표를 새로 가르지 않고 JSON으로 접음
+
+--------------------------------------------------------------------
+A-7. mft_attribute_list.csv  ($ATTRIBUTE_LIST 엔트리, 1:N)  [12컬럼]
+--------------------------------------------------------------------
+ entry_number,sequence_number    (이 목록을 가진 레코드)
+ host_attribute_id               목록을 담은 속성 ID
+ type_code                       가리키는 속성 타입
+ record_length,name_length,name_offset
+ start_vcn                       비상주 조각의 시작 VCN
+ base_entry/base_sequence        실제 속성이 있는 레코드 참조
+ attribute_id                    가리키는 속성 ID
+ name                            속성 이름
+ * 레코드가 커서 여러 조각으로 나뉠 때 각 조각의 위치를 알려줌
+ * 이 표가 0행 = 이 MFT에 조각난 레코드가 없다는 뜻(누락 아님)
+
+
+====================================================================
+[B] USN($UsnJrnl:$J) — 2개 표
+====================================================================
+원본 구조: 이벤트 대부분 평면. V4만 extent 배열(중첩) 보유.
+ 버전별: V2 평면 / V3 평면(128bit 참조) / V4 중첩(extent 배열, Range Track)
+
+--------------------------------------------------------------------
+B-1. usn.csv  (이벤트 평탄, V2/V3/V4 공통)  [28컬럼]
+--------------------------------------------------------------------
+ usn                     저널 내 이 이벤트의 오프셋(고유키)
+ major_version/minor_version   레코드 버전(2/3/4)
+ record_length,record_byte_offset
+ entry_number/sequence_number          대상 파일 참조
+ parent_entry_number/parent_sequence_number  부모 디렉터리
+ file_reference_hex/parent_reference_hex     원본 참조 바이트
+ v3_entry_number/v3_sequence_number    V3 128bit 참조 분해값
+ timestamp               이벤트 시각
+ reason/reason_names      변경 원인 비트 + 해석(생성/삭제/rename 등)
+ source_info/source_info_names   변경 출처 비트 + 해석
+ security_id             보안 참조
+ file_attributes        파일 속성
+ file_name              파일명
+ file_name_length/file_name_offset
+ remaining_extents/number_of_extents/extent_size/extent_count  (V4 요약)
+ raw_record_hex          이 이벤트 레코드 전체 원본 바이트(손실없음 보존)
+ * 삭제·생성·rename 흐름 복원, 안티포렌식(대량삭제 등) 탐지 근거
+
+--------------------------------------------------------------------
+B-2. usn_extent.csv  (V4 extent, 1이벤트:N)  [4컬럼]
+--------------------------------------------------------------------
+ usn                     부모 이벤트(조인 키)
+ extent_index            extent 순번
+ offset                  변경 구간 시작
+ length                  변경 구간 길이
+ * V4 Range Tracking에서 변경된 데이터 구간들
+ * 이 표가 0행 = 이 저널에 V4 레코드가 없다는 뜻(누락 아님)
+
+
+====================================================================
+[C] LogFile($LogFile) — 3개 표
+====================================================================
+원본 구조: 트랜잭션 기본 평면. target LCN 배열(중첩) + 파일 전체 통계.
+
+--------------------------------------------------------------------
+C-1. logfile.csv  (트랜잭션 평탄)  [27컬럼]
+--------------------------------------------------------------------
+ lsn                     로그 시퀀스 번호(고유키)
+ previous_lsn/undo_next_lsn   LSN 체인(트랜잭션 순서/롤백 경로)
+ client_id,record_type,transaction_id,flags
+ redo_op/redo_op_name    재실행 연산 코드 + 이름
+ undo_op/undo_op_name    실행취소 연산 코드 + 이름
+ mft_cluster_index,target_vcn,target_lcn,target_entry,target_attribute
+                        변경 대상(어느 레코드/속성/클러스터)
+ redo_offset/undo_offset/redo_length/undo_length
+ lcn_count               대상 LCN 개수(자식표 개수)
+ page_number             이 레코드가 있는 페이지
+ record_byte_offset      파일 내 바이트 위치
+ client_data_length      클라이언트 데이터 길이
+ redo_data_hex/undo_data_hex   재실행/취소 원본 바이트(핵심 증거)
+ lfs_header_hex          LFS 48바이트 헤더 원본
+ * redo/undo 원본으로 "무엇이 어떻게 바뀌었나" 복원 → 삭제 전 상태 추정
+
+--------------------------------------------------------------------
+C-2. logfile_target_lcn.csv  (target LCN 배열, 1레코드:N)  [3컬럼]
+--------------------------------------------------------------------
+ lsn                     부모 트랜잭션(조인 키)
+ lcn_index               LCN 순번
+ lcn                     대상 논리 클러스터
+ * 한 트랜잭션이 여러 클러스터를 바꾼 경우 그 목록
+
+--------------------------------------------------------------------
+C-3. logfile_report.csv  (파일 전체 요약, 1행 단독)  [11컬럼]
+--------------------------------------------------------------------
+ total_pages/valid_pages/bad_page_count   페이지 통계(손상도)
+ restart_pages                            restart 영역 페이지 수
+ restart_current_lsn                      restart의 current LSN
+ restart_log_clients                      로그 클라이언트 수
+ restart_client_free_list                 미사용 클라이언트 리스트 인덱스
+ restart_client_in_use_list               사용중 클라이언트 리스트 인덱스
+ restart_flags                            restart 플래그
+ restart_seq_number_bits                  LSN 시퀀스 넘버 비트 수
+ restart_area_offset                      RestartArea 오프셋
+ * 레코드가 아니라 "파일 전체 상태" 요약이라 별도 표(조인 아님)
+
+
+====================================================================
+[D] 표 사이 조인 관계도 (원래 중첩 구조를 복원하는 키)
+====================================================================
+ MFT
+  mft_record (부모, 1행=1레코드)
+    +-(entry,seq)- mft_standard_information (1:1)
+    +-(entry,seq)- mft_file_name            (1:N)
+    +-(entry,seq)- mft_attribute            (1:N)
+    |    +-(entry,seq,attribute_id)- mft_data_run         (1:N)
+    |    +-(entry,seq,attribute_id)- mft_attribute_detail (1:1, 타입별)
+    +-(entry,seq)- mft_attribute_list        (1:N)
+ USN
+  usn (부모, 1행=1이벤트)
+    +-(usn)- usn_extent  (1:N, V4만)
+ LogFile
+  logfile (부모, 1행=1트랜잭션)
+    +-(lsn)- logfile_target_lcn  (1:N)
+  logfile_report (파일 전체 요약, 1행 단독 — 조인 아님)
+
+
+====================================================================
+[E] 손상/잔여 레코드에 대한 참고 (교차검증 기록)
+====================================================================
+안티포렌식(포맷·대량생성)으로 훼손된 데이터에서는 LFS 레코드가 아닌
+바이트가 레코드처럼 보일 수 있다(redo_op 이 정상 범위 0x00~0x25를 벗어난
+65535/65377 등, lsn 이 비현실적으로 큰 값). 이는 파서가 손상 영역을
+레코드로 오인하느냐의 재량 차이일 뿐 유효 트랜잭션과 무관하다.
+
+교차검증 결과(검증된 선별 파서 대비):
+  - MFT     : 0 mismatch
+  - USN     : 0 mismatch
+  - LogFile : 유효 트랜잭션(redo_op 정상) 100% 일치.
+              차이는 손상/잔여 레코드뿐(정답 없는 영역).
+
+
+====================================================================
+[F] 왜 CSV가 12개인가 (구조적 필연 요약)
+====================================================================
+ 1) 원본이 중첩이다   : 레코드-속성-run, V4 extent, target LCN 배열.
+ 2) CSV는 평면표다     : 가변 배열을 한 칸에 못 담는다.
+ 3) 그래서 정규화한다  : 부모표 + 자식표로 갈라 조인 키로 잇는다.
+ => 단일 CSV로 "전부"는 불가능. 여러 CSV로 나눠야 "전부"가 가능.
+    (한 파일이 꼭 필요하면 CSV가 아닌 JSONL/Parquet, 또는 DuckDB 적재)
+
+ 데이터는 하나도 빠지지 않았고, "위치"만 표별로 나뉘어 있을 뿐이다.
+ * 실제 실행 결과 통계는 "완전파서_CSV_결과요약.txt" 참조.

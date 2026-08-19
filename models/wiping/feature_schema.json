@@ -1,0 +1,259 @@
+{
+  "schema_version": "wiping-feature-v1",
+  "prediction_unit": "file",
+  "id_columns": [
+    {
+      "name": "case",
+      "dtype": "string",
+      "nullable": false
+    },
+    {
+      "name": "entry_number",
+      "dtype": "int64",
+      "nullable": false
+    },
+    {
+      "name": "sequence_number",
+      "dtype": "string",
+      "nullable": false
+    },
+    {
+      "name": "filename",
+      "dtype": "string",
+      "nullable": false
+    }
+  ],
+  "feature_columns": [
+    {
+      "index": 0,
+      "name": "mft_unnamed_data_present",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 1,
+      "name": "mft_data_resident",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 2,
+      "name": "mft_resident_zero_ratio",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 3,
+      "name": "mft_resident_nonzero_pattern_score",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 4,
+      "name": "mft_resident_entropy",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 5,
+      "name": "mft_si_fn_created_max_abs_delta_seconds",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 6,
+      "name": "mft_unnamed_data_allocated_to_real_ratio",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 7,
+      "name": "mft_unnamed_data_run_count",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 8,
+      "name": "usn_data_overwrite_record_count",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 9,
+      "name": "usn_file_delete_record_count",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 10,
+      "name": "usn_overwrite_close_record_count",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 11,
+      "name": "usn_rename_pair_count",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 12,
+      "name": "usn_overwrite_without_delete",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 13,
+      "name": "usn_target_record_count",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 14,
+      "name": "usn_target_record_rate_per_second",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 15,
+      "name": "usn_named_data_reason_record_count",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 16,
+      "name": "logfile_target_resident_data_update_record_count",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 17,
+      "name": "logfile_target_base_frs_deallocate_count",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 18,
+      "name": "logfile_target_unnamed_data_delete_attribute_count",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 19,
+      "name": "logfile_resident_redo_zero_ratio",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 20,
+      "name": "logfile_resident_redo_nonzero_pattern_score",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 21,
+      "name": "cross_mft_usn_zero_overwrite_score",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 22,
+      "name": "cross_mft_usn_pattern_overwrite_score",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 23,
+      "name": "cross_usn_log_resident_update_both",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 24,
+      "name": "cross_usn_log_delete_both",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 25,
+      "name": "cross_usn_log_resident_sequence_both",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 26,
+      "name": "cross_all_resident_pattern_support_score",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 27,
+      "name": "mft_state_active",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 28,
+      "name": "mft_state_reused",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 29,
+      "name": "mft_state_missing_or_unknown",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 30,
+      "name": "usn_order_no_pair",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 31,
+      "name": "usn_order_overwrite_before_delete",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 32,
+      "name": "usn_order_delete_before_overwrite",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 33,
+      "name": "usn_order_missing_or_unknown",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 34,
+      "name": "log_order_no_pair",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 35,
+      "name": "log_order_update_before_deallocate",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 36,
+      "name": "log_order_deallocate_before_update",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 37,
+      "name": "log_order_missing_or_unknown",
+      "dtype": "float32",
+      "nullable": true
+    }
+  ],
+  "target_column": null,
+  "strict_feature_order": true,
+  "extra_feature_columns_allowed": true
+}

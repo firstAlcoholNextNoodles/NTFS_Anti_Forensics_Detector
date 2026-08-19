@@ -1,0 +1,1 @@
+"""Model bundle integration package."""

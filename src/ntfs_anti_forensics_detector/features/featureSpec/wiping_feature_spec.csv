@@ -1,0 +1,39 @@
+﻿feature_name,duckdb_formula,meaning
+mft_unnamed_data_present,"BOOL_OR(attr_type_name='$DATA' AND COALESCE(attr_name,'')='')::INTEGER",이름 없는 기본 $DATA 속성의 존재 여부
+mft_data_resident,CASE WHEN MAX(attr_non_resident) FILTER (WHERE unnamed $DATA)=0 THEN 1 ELSE 0 END,$DATA가 MFT 레코드 내부에 resident 형태로 저장되는지 여부
+mft_resident_zero_ratio,hzero(attr_resident_data_hex),resident $DATA에서 0x00 바이트가 차지하는 비율; zero-fill 흔적
+mft_resident_nonzero_pattern_score,hpat(attr_resident_data_hex),resident $DATA의 1~32바이트 비영(非零) 반복 패턴 점수; pattern-fill 흔적
+mft_resident_entropy,hent(attr_resident_data_hex),resident $DATA의 Shannon 엔트로피(bit/byte); 무작위 덮어쓰기 특성
+mft_si_fn_created_max_abs_delta_seconds,"GREATEST(ABS(epoch(si_created)-MIN(epoch(fn_created))), ABS(epoch(si_created)-MAX(epoch(fn_created))))",$STANDARD_INFORMATION과 모든 $FILE_NAME 생성시각 간 최대 절대 차이(초)
+mft_unnamed_data_allocated_to_real_ratio,"MAX(attr_allocated_size) / NULLIF(MAX(attr_real_size),0) FILTER (WHERE non-resident unnamed $DATA)",비거주 기본 데이터의 할당 크기 대비 실제 크기 비율
+mft_unnamed_data_run_count,MAX(attr_data_run_count) FILTER (WHERE non-resident unnamed $DATA),비거주 기본 데이터의 data run 개수; 단편화·재할당 특성
+usn_data_overwrite_record_count,"COUNT(*) FILTER (WHERE contains(reason_names,'DataOverwrite'))",대상 파일의 USN DataOverwrite 레코드 수
+usn_file_delete_record_count,"COUNT(*) FILTER (WHERE contains(reason_names,'FileDelete'))",대상 파일의 USN FileDelete 레코드 수
+usn_overwrite_close_record_count,"COUNT(*) FILTER (WHERE contains(reason_names,'DataOverwrite') AND contains(reason_names,'Close'))",덮어쓰기와 Close가 함께 기록된 USN 레코드 수
+usn_rename_pair_count,"LEAST(COUNT(*) FILTER (WHERE contains(reason_names,'RenameOldName')), COUNT(*) FILTER (WHERE contains(reason_names,'RenameNewName')))",RenameOldName/RenameNewName으로 완성된 이름 변경 쌍 수
+usn_overwrite_without_delete,CASE WHEN overwrite_count>0 AND delete_count=0 THEN 1 ELSE 0 END,삭제 없이 제자리 덮어쓰기만 관찰된 경우
+usn_target_record_count,COUNT(*) FILTER (WHERE entry_number=target_entry AND sequence_number=target_sequence),대상 파일과 정확히 연결된 전체 USN 레코드 수
+usn_target_record_rate_per_second,CASE WHEN n>=2 AND max_ts>min_ts THEN n/(max_ts-min_ts) END,관찰 구간 내 대상 USN 이벤트 발생률(건/초)
+usn_named_data_reason_record_count,"COUNT(*) FILTER (WHERE contains(reason_names,'NamedData') OR contains(reason_names,'StreamChange'))",명명된 데이터 스트림(ADS) 관련 USN 레코드 수
+logfile_target_resident_data_update_record_count,COUNT(*) FILTER (WHERE redo_op_name='UpdateResidentValue'),대상 파일 resident 값 갱신 LogFile 레코드 수
+logfile_target_base_frs_deallocate_count,COUNT(*) FILTER (WHERE redo_op_name='DeallocateFileRecordSegment'),대상 파일 레코드 세그먼트 해제 LogFile 레코드 수
+logfile_target_unnamed_data_delete_attribute_count,COUNT(*) FILTER (WHERE redo_op_name='DeleteAttribute'),대상 파일의 속성 삭제 LogFile 레코드 수
+logfile_resident_redo_zero_ratio,"SUM(length(redo_data_hex)-length(replace(lower(redo_data_hex),'00',''))) / NULLIF(SUM(length(redo_data_hex)),0) FILTER (WHERE redo_op_name='UpdateResidentValue')",resident 갱신 redo payload의 0x00 비율
+logfile_resident_redo_nonzero_pattern_score,"SUM(hpat(redo_data_hex)*length(redo_data_hex)) / NULLIF(SUM(length(redo_data_hex)),0) FILTER (WHERE redo_op_name='UpdateResidentValue')",resident 갱신 redo payload의 길이 가중 비영 반복 패턴 점수
+cross_mft_usn_zero_overwrite_score,mft_resident_zero_ratio * (usn_data_overwrite_record_count>0)::INTEGER,MFT zero-fill 흔적과 USN 덮어쓰기 기록의 결합 증거
+cross_mft_usn_pattern_overwrite_score,mft_resident_nonzero_pattern_score * (usn_data_overwrite_record_count>0)::INTEGER,MFT pattern-fill 흔적과 USN 덮어쓰기 기록의 결합 증거
+cross_usn_log_resident_update_both,((overwrite_count>0) AND (resident_update_count>0))::INTEGER,USN 덮어쓰기와 LogFile resident 갱신이 모두 존재하는지 여부
+cross_usn_log_delete_both,((delete_count>0) AND (deallocate_count>0))::INTEGER,USN 삭제와 LogFile 레코드 해제가 모두 존재하는지 여부
+cross_usn_log_resident_sequence_both,CASE WHEN (usn_order='overwrite_before_delete' AND log_order='update_before_deallocate') OR (usn_order='delete_before_overwrite' AND log_order='deallocate_before_update') THEN 1 ELSE 0 END,USN과 LogFile에서 관찰한 갱신·삭제 순서가 같은 방향인지 여부
+cross_all_resident_pattern_support_score,mft_resident_nonzero_pattern_score * (overwrite_count>0)::INTEGER * (resident_update_count>0)::INTEGER,"MFT 패턴, USN 덮어쓰기, LogFile resident 갱신의 3중 결합 증거"
+mft_state_active,(mft_state='active')::INTEGER,현재 MFT sequence가 대상 sequence와 같고 레코드가 사용 중인 상태
+mft_state_reused,(mft_state='reused')::INTEGER,MFT 레코드가 해제되었거나 sequence가 바뀌어 재사용된 상태
+mft_state_missing_or_unknown,(mft_state='missing')::INTEGER,대상 MFT 레코드를 찾지 못해 상태를 확정할 수 없는 경우
+usn_order_no_pair,"COALESCE(usn_order='no_pair',FALSE)::INTEGER",USN은 존재하지만 overwrite/delete 양쪽 사건의 순서 쌍이 완성되지 않은 경우
+usn_order_overwrite_before_delete,"COALESCE(usn_order='overwrite_before_delete',FALSE)::INTEGER",최초 DataOverwrite USN이 최초 FileDelete USN보다 앞선 경우
+usn_order_delete_before_overwrite,"COALESCE(usn_order='delete_before_overwrite',FALSE)::INTEGER",최초 FileDelete USN이 최초 DataOverwrite USN보다 앞선 경우
+usn_order_missing_or_unknown,(usn_order IS NULL)::INTEGER,대상 USN 기록이 없어 사건 순서를 판단할 수 없는 경우
+log_order_no_pair,"COALESCE(log_order='no_pair',FALSE)::INTEGER",LogFile은 존재하지만 update/deallocate 양쪽 사건의 순서 쌍이 완성되지 않은 경우
+log_order_update_before_deallocate,"COALESCE(log_order='update_before_deallocate',FALSE)::INTEGER",최초 UpdateResidentValue LSN이 최초 DeallocateFileRecordSegment LSN보다 앞선 경우
+log_order_deallocate_before_update,"COALESCE(log_order='deallocate_before_update',FALSE)::INTEGER",최초 DeallocateFileRecordSegment LSN이 최초 UpdateResidentValue LSN보다 앞선 경우
+log_order_missing_or_unknown,(log_order IS NULL)::INTEGER,대상 LogFile 기록이 없어 사건 순서를 판단할 수 없는 경우

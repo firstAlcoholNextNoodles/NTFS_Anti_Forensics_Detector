@@ -1,0 +1,21 @@
+﻿feature_name,duckdb_formula,meaning
+mft_si_fn_created_abs_ns,MAX(ABS(epoch_ns(s.si_created) - epoch_ns(f.fn_created)))::DOUBLE,[MFT] $STANDARD_INFORMATION과 모든 $FILE_NAME의 Created 시각 중 최대 절대 차이(ns)
+mft_si_fn_created_delta_ns,MAX(epoch_ns(f.fn_created) - epoch_ns(s.si_created))::DOUBLE,[MFT] 방향 차이=FN Created-SI Created의 최대값(ns); 양수면 FN이 더 미래
+mft_si_fn_modified_abs_ns,MAX(ABS(epoch_ns(s.si_modified) - epoch_ns(f.fn_modified)))::DOUBLE,[MFT] SI와 모든 FN의 Modified 시각 중 최대 절대 차이(ns)
+mft_si_fn_modified_delta_ns,MAX(epoch_ns(f.fn_modified) - epoch_ns(s.si_modified))::DOUBLE,[MFT] 방향 차이=FN Modified-SI Modified의 최대값(ns); 양수면 FN이 더 미래
+mft_si_fn_entry_modified_abs_ns,MAX(ABS(epoch_ns(s.si_mft_modified) - epoch_ns(f.fn_mft_modified)))::DOUBLE,[MFT] SI와 모든 FN의 Entry Modified 시각 중 최대 절대 차이(ns)
+mft_si_fn_entry_modified_delta_ns,MAX(epoch_ns(f.fn_mft_modified) - epoch_ns(s.si_mft_modified))::DOUBLE,[MFT] 방향 차이=FN Entry Modified-SI Entry Modified의 최대값(ns); 양수면 FN이 더 미래
+usn_basic_created_delta_ns,(epoch_ns(u.last_basic_info_timestamp) - epoch_ns(m.si_created))::DOUBLE,[MFT+USN] 방향 차이=마지막 BASIC_INFO_CHANGE 시각-SI Created(ns); 양수면 SI가 이벤트보다 과거
+usn_basic_created_abs_ns,ABS(epoch_ns(u.last_basic_info_timestamp) - epoch_ns(m.si_created))::DOUBLE,[MFT+USN] 마지막 BASIC_INFO_CHANGE와 SI Created의 절대 시간 차이(ns)
+usn_basic_modified_delta_ns,(epoch_ns(u.last_basic_info_timestamp) - epoch_ns(m.si_modified))::DOUBLE,[MFT+USN] 방향 차이=마지막 BASIC_INFO_CHANGE 시각-SI Modified(ns); 양수면 SI가 이벤트보다 과거
+usn_basic_modified_abs_ns,ABS(epoch_ns(u.last_basic_info_timestamp) - epoch_ns(m.si_modified))::DOUBLE,[MFT+USN] 마지막 BASIC_INFO_CHANGE와 SI Modified의 절대 시간 차이(ns)
+usn_basic_entry_modified_delta_ns,(epoch_ns(u.last_basic_info_timestamp) - epoch_ns(m.si_mft_modified))::DOUBLE,[MFT+USN] 방향 차이=마지막 BASIC_INFO_CHANGE 시각-SI Entry Modified(ns); 양수면 SI가 이벤트보다 과거
+usn_basic_entry_modified_abs_ns,ABS(epoch_ns(u.last_basic_info_timestamp) - epoch_ns(m.si_mft_modified))::DOUBLE,[MFT+USN] 마지막 BASIC_INFO_CHANGE와 SI Entry Modified의 절대 시간 차이(ns)
+usn_si_future_count,"(COALESCE((usn_created_gap < 0)::INTEGER,0) + COALESCE((usn_modified_gap < 0)::INTEGER,0) + COALESCE((usn_mft_modified_gap < 0)::INTEGER,0) + COALESCE((usn_accessed_gap < 0)::INTEGER,0))::DOUBLE",[MFT+USN] 마지막 BASIC_INFO_CHANGE보다 미래인 SI C/M/E/A 필드 수(0~4); USN 결측 비교는 0
+usn_si_past_count,"(COALESCE((usn_created_gap > 0)::INTEGER,0) + COALESCE((usn_modified_gap > 0)::INTEGER,0) + COALESCE((usn_mft_modified_gap > 0)::INTEGER,0) + COALESCE((usn_accessed_gap > 0)::INTEGER,0))::DOUBLE",[MFT+USN] 마지막 BASIC_INFO_CHANGE보다 과거인 SI C/M/E/A 필드 수(0~4); USN 결측 비교는 0
+log_si_candidate_count,"COALESCE(COUNT(DISTINCT d.record_byte_offset),0)::DOUBLE",[MFT+LogFile] 동일 entry+sequence에 대응하고 0x07·72바이트·FILETIME 검증을 통과한 SI Redo/Undo 후보 수
+log_si_max_forward_ns,"COALESCE(MAX(d.max_forward_ns),0)::DOUBLE",[MFT+LogFile] SI C/M/E/A의 Redo-Undo 중 최대 순방향 변화(ns); FILETIME 차이에 100을 곱함
+log_si_max_backward_ns,"COALESCE(MAX(d.max_backward_ns),0)::DOUBLE",[MFT+LogFile] SI C/M/E/A의 Undo-Redo 중 최대 역방향 변화(ns); FILETIME 차이에 100을 곱함
+log_si_max_abs_ns,"COALESCE(GREATEST(MAX(d.max_forward_ns), MAX(d.max_backward_ns)),0)::DOUBLE",[MFT+LogFile] 72바이트 SI 후보에서 관찰된 최대 절대 시간 변화(ns)
+log_si_forward_field_count,"COALESCE(MAX(d.created_forward)+MAX(d.modified_forward)+MAX(d.mft_modified_forward)+MAX(d.accessed_forward),0)::DOUBLE",[MFT+LogFile] 후보 전체에서 한 번 이상 순방향으로 변한 SI C/M/E/A 필드 수(0~4)
+log_si_backward_field_count,"COALESCE(MAX(d.created_backward)+MAX(d.modified_backward)+MAX(d.mft_modified_backward)+MAX(d.accessed_backward),0)::DOUBLE",[MFT+LogFile] 후보 전체에서 한 번 이상 역방향으로 변한 SI C/M/E/A 필드 수(0~4)

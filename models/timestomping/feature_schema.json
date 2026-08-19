@@ -1,0 +1,151 @@
+{
+  "schema_version": "timestomping-feature-v1",
+  "prediction_unit": "file",
+  "id_columns": [
+    {
+      "name": "sample_id",
+      "dtype": "object",
+      "nullable": false
+    },
+    {
+      "name": "entry_number",
+      "dtype": "uint64",
+      "nullable": false
+    },
+    {
+      "name": "sequence_number",
+      "dtype": "uint16",
+      "nullable": false
+    },
+    {
+      "name": "filename",
+      "dtype": "object",
+      "nullable": false
+    }
+  ],
+  "feature_columns": [
+    {
+      "index": 0,
+      "name": "mft_si_fn_created_abs_ns",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 1,
+      "name": "mft_si_fn_created_delta_ns",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 2,
+      "name": "mft_si_fn_modified_abs_ns",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 3,
+      "name": "mft_si_fn_modified_delta_ns",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 4,
+      "name": "mft_si_fn_entry_modified_abs_ns",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 5,
+      "name": "mft_si_fn_entry_modified_delta_ns",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 6,
+      "name": "usn_basic_created_delta_ns",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 7,
+      "name": "usn_basic_created_abs_ns",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 8,
+      "name": "usn_basic_modified_delta_ns",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 9,
+      "name": "usn_basic_modified_abs_ns",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 10,
+      "name": "usn_basic_entry_modified_delta_ns",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 11,
+      "name": "usn_basic_entry_modified_abs_ns",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 12,
+      "name": "usn_si_future_count",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 13,
+      "name": "usn_si_past_count",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 14,
+      "name": "log_si_candidate_count",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 15,
+      "name": "log_si_max_forward_ns",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 16,
+      "name": "log_si_max_backward_ns",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 17,
+      "name": "log_si_max_abs_ns",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 18,
+      "name": "log_si_forward_field_count",
+      "dtype": "float32",
+      "nullable": true
+    },
+    {
+      "index": 19,
+      "name": "log_si_backward_field_count",
+      "dtype": "float32",
+      "nullable": true
+    }
+  ],
+  "strict_feature_order": true,
+  "extra_feature_columns_allowed": true,
+  "target_column": null
+}
