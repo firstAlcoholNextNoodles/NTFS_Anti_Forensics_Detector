@@ -55,8 +55,8 @@ Adapter는 `feature_schema.json`에 선언된 Feature만 선언 순서대로 선
 1. 양·음의 무한대를 NaN으로 변환한다.
 2. Feature를 `float32`로 변환한다.
 3. 기법별 전처리를 적용한다.
-4. 모델의 양성 클래스 확률에 임계값 0.5를 적용한다.
-5. 1은 `Detect`, 0은 `Not Detect`로 변환한다.
+4. 모델의 `predict()`를 호출해 0 또는 1을 받는다.
+5. 1은 `Detected`, 0은 `Not Detected`로 변환한다.
 
 기법별 전처리는 다음과 같다.
 
@@ -67,6 +67,13 @@ Adapter는 `feature_schema.json`에 선언된 Feature만 선언 순서대로 선
   뒤 지정된 26개 missing indicator를 추가해 64개 입력을 만든다.
 - Timestomping: 별도 대치 없이 NaN을 XGBoost의 native missing value로
   전달한다.
+
+Wiping Adapter는 결측 여부를 대치 전에 기록한다. 38개 Feature를
+`statistics_by_feature`로 대치한 뒤 `source_feature_indices` 순서의 26개
+indicator를 뒤에 붙여 64개를 만들고 `XGBClassifier.predict()`를 호출한다.
+
+기법별 Parquet이 0행이면 해당 기법은 분석 실패로 기록하고 나머지
+모델은 Hiding, Wiping, Timestomping 순서로 계속 실행한다.
 
 ## Verified reference runtime
 

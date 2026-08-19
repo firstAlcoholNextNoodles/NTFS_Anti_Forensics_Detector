@@ -54,3 +54,28 @@ with open_packaged_model_bundle("hiding") as bundle:
 
 The resolver validates the manifest, Feature order, preprocessing contract, and
 SHA-256 values without deserializing the model.
+
+Run the three file-level model Adapters sequentially with one Feature Parquet
+per detector:
+
+```python
+from pathlib import Path
+
+from ntfs_anti_forensics_detector.detectors import (
+    ModelParquetInputs,
+    run_model_inference,
+)
+
+result = run_model_inference(
+    ModelParquetInputs(
+        hiding=Path("features/hiding.parquet"),
+        wiping=Path("features/wiping.parquet"),
+        timestomping=Path("features/timestomping.parquet"),
+    )
+)
+```
+
+Each successful row retains `analysis_id`, `entry_number`, `sequence_number`,
+and `filename`, and its label is the model's validated 0/1 output. A zero-row
+Parquet fails only its detector; the other models continue in Hiding, Wiping,
+Timestomping order.
