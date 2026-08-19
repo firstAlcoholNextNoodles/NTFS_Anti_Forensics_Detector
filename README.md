@@ -37,3 +37,20 @@ result = run_parser(
 The output directory must not already exist. It becomes visible only after all
 three CSV headers pass the parser contract and the input size/SHA-256 values are
 unchanged after parsing.
+
+## Packaged model bundles
+
+The Hiding, Wiping, and Timestomping model bundles are included in the wheel as
+package resources. Resolve a bundle through the integrity-checking context
+manager before passing its files to a model Adapter:
+
+```python
+from ntfs_anti_forensics_detector.detectors import open_packaged_model_bundle
+
+with open_packaged_model_bundle("hiding") as bundle:
+    print(bundle.model_path)
+    print(bundle.feature_names)
+```
+
+The resolver validates the manifest, Feature order, preprocessing contract, and
+SHA-256 values without deserializing the model.

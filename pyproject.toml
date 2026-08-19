@@ -25,5 +25,6 @@ where = ["src"]
 "ntfs_anti_forensics_detector.storage.migrations" = ["*.sql"]
 "ntfs_anti_forensics_detector" = [
     "features/featureSpec/*.csv",
+    "resources/models/**/*",
     "resources/parser/**/*",
 ]

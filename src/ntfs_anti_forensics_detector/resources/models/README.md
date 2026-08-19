@@ -7,7 +7,7 @@ SHA-256을 검증한 뒤 각 기법의 Feature Parquet을 대응 모델에 전�
 ## Directory contract
 
 ```text
-models/
+src/ntfs_anti_forensics_detector/resources/models/
 ├── hiding/
 │   ├── model.joblib
 │   ├── manifest.json
@@ -94,6 +94,8 @@ Feature Schema 및 전처리 파일의 SHA-256을 모두 검증해야 한다. jo
 
 ## Packaging
 
-현재 `models/`는 저장소 최상위 디렉터리이며 Python Wheel의 package data에
-자동 포함되지 않는다. 모델 Adapter를 배포하기 전에 모델을 Wheel 내부
-리소스로 포함할지, Wheel과 함께 별도 배포 아카이브로 묶을지 확정해야 한다.
+모델 번들은 `ntfs_anti_forensics_detector/resources/models/` package data로
+Wheel에 포함한다. 런타임은 직접 소스 경로를 조합하지 않고
+`open_packaged_model_bundle()`을 사용해 리소스를 실제 파일 경로로
+materialize하고 manifest, Feature Schema, 전처리 계약과 SHA-256을 먼저
+검증해야 한다.
