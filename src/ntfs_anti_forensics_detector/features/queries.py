@@ -467,10 +467,73 @@ mft_rows AS (
       AND sequence_number IS NOT NULL
       AND (run_run_index = 0 OR run_run_index IS NULL)
 ),
+mft_candidate_keys AS (
+    SELECT DISTINCT analysis_id, entry_number, sequence_number
+    FROM mft_rows
+),
+usn_candidate_keys AS (
+    SELECT DISTINCT analysis_id, entry_number, sequence_number
+    FROM parsed.usn
+    WHERE analysis_id = (SELECT analysis_id FROM requested_analysis)
+      AND entry_number IS NOT NULL
+      AND sequence_number IS NOT NULL
+),
+log_candidate_keys AS (
+    SELECT DISTINCT
+        analysis_id,
+        target_entry AS entry_number,
+        target_sequence AS sequence_number
+    FROM parsed.logfile
+    WHERE analysis_id = (SELECT analysis_id FROM requested_analysis)
+      AND target_entry IS NOT NULL
+      AND target_sequence IS NOT NULL
+),
+candidate_keys AS (
+    SELECT * FROM mft_candidate_keys
+    UNION
+    SELECT * FROM usn_candidate_keys
+    UNION
+    SELECT * FROM log_candidate_keys
+),
+candidate_sources AS (
+    SELECT
+        c.*,
+        (m.entry_number IS NOT NULL) AS observed_in_mft,
+        (u.entry_number IS NOT NULL) AS observed_in_usn,
+        (l.entry_number IS NOT NULL) AS observed_in_logfile
+    FROM candidate_keys AS c
+    LEFT JOIN mft_candidate_keys AS m USING (
+        analysis_id, entry_number, sequence_number
+    )
+    LEFT JOIN usn_candidate_keys AS u USING (
+        analysis_id, entry_number, sequence_number
+    )
+    LEFT JOIN log_candidate_keys AS l USING (
+        analysis_id, entry_number, sequence_number
+    )
+),
 mft_current_sequences AS (
-    SELECT analysis_id, entry_number, MAX(sequence_number) AS current_sequence
+    SELECT
+        analysis_id,
+        entry_number,
+        COALESCE(
+            MAX(sequence_number) FILTER (WHERE COALESCE(in_use, FALSE)),
+            MAX(sequence_number)
+        ) AS current_sequence
     FROM mft_rows
     GROUP BY analysis_id, entry_number
+),
+mft_current_state AS (
+    SELECT
+        s.analysis_id,
+        s.entry_number,
+        s.current_sequence,
+        BOOL_OR(COALESCE(m.in_use, FALSE)) FILTER (
+            WHERE m.sequence_number = s.current_sequence
+        ) AS current_in_use
+    FROM mft_current_sequences AS s
+    JOIN mft_rows AS m USING (analysis_id, entry_number)
+    GROUP BY s.analysis_id, s.entry_number, s.current_sequence
 ),
 mft_files AS (
     SELECT
@@ -523,12 +586,6 @@ mft_files AS (
 mft_features AS (
     SELECT
         m.*,
-        c.current_sequence,
-        CASE
-            WHEN c.current_sequence IS NULL THEN 'missing'
-            WHEN NOT m.in_use OR c.current_sequence <> m.sequence_number THEN 'reused'
-            ELSE 'active'
-        END AS mft_state,
         CASE
             WHEN data_non_resident = 0 THEN 1
             WHEN data_non_resident = 1 THEN 0
@@ -554,13 +611,19 @@ mft_features AS (
             THEN data_allocated_size::DOUBLE / data_real_size
         END AS allocated_to_real_ratio
     FROM mft_files AS m
-    LEFT JOIN mft_current_sequences AS c USING (analysis_id, entry_number)
 ),
 usn_files AS (
     SELECT
         analysis_id,
         entry_number,
         sequence_number,
+        (LIST(
+            file_name ORDER BY
+                usn DESC NULLS LAST,
+                timestamp DESC NULLS LAST,
+                source_row_number DESC
+        ) FILTER (WHERE NULLIF(file_name, '') IS NOT NULL))[1]
+            AS latest_filename,
         COUNT(*) AS target_record_count,
         COUNT(*) FILTER (
             WHERE contains(COALESCE(reason_names, ''), 'DataOverwrite')
@@ -683,7 +746,32 @@ log_features AS (
 ),
 joined AS (
     SELECT
-        m.*,
+        c.*,
+        COALESCE(
+            NULLIF(u.latest_filename, ''),
+            NULLIF(m.filename, ''),
+            'UNKNOWN_ENTRY_' || c.entry_number::VARCHAR
+                || '_SEQ_' || c.sequence_number::VARCHAR
+        ) AS filename,
+        CASE
+            WHEN NULLIF(u.latest_filename, '') IS NOT NULL THEN 'usn_latest'
+            WHEN NULLIF(m.filename, '') IS NOT NULL THEN 'mft_exact'
+            ELSE 'placeholder'
+        END AS filename_source,
+        CASE
+            WHEN current_mft.entry_number IS NULL THEN 'missing'
+            WHEN current_mft.current_sequence = c.sequence_number
+             AND COALESCE(current_mft.current_in_use, FALSE) THEN 'active'
+            ELSE 'reused'
+        END AS mft_state,
+        m.unnamed_data_present,
+        m.data_resident,
+        m.resident_zero_ratio,
+        m.resident_pattern_score,
+        m.resident_entropy,
+        m.si_fn_created_delta_seconds,
+        m.allocated_to_real_ratio,
+        m.data_run_count,
         u.target_record_count AS usn_target_count,
         u.overwrite_count,
         u.delete_count,
@@ -699,7 +787,13 @@ joined AS (
         l.resident_redo_zero_ratio,
         l.resident_redo_pattern_score,
         l.log_order
-    FROM mft_features AS m
+    FROM candidate_sources AS c
+    LEFT JOIN mft_features AS m USING (
+        analysis_id, entry_number, sequence_number
+    )
+    LEFT JOIN mft_current_state AS current_mft USING (
+        analysis_id, entry_number
+    )
     LEFT JOIN usn_features AS u USING (analysis_id, entry_number, sequence_number)
     LEFT JOIN log_features AS l USING (analysis_id, entry_number, sequence_number)
 )
@@ -765,7 +859,13 @@ SELECT
         AS log_order_update_before_deallocate,
     CAST(COALESCE(log_order = 'deallocate_before_update', FALSE) AS INTEGER)
         AS log_order_deallocate_before_update,
-    CAST(log_order IS NULL AS INTEGER) AS log_order_missing_or_unknown
+    CAST(log_order IS NULL AS INTEGER) AS log_order_missing_or_unknown,
+    filename_source,
+    filename_source <> 'placeholder' AS filename_resolved,
+    observed_in_mft,
+    observed_in_usn,
+    observed_in_logfile,
+    mft_state
 FROM joined
 """
 
