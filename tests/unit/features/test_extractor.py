@@ -11,6 +11,7 @@ import duckdb
 
 from ntfs_anti_forensics_detector.features import (
     IDENTIFIER_COLUMNS,
+    WIPING_METADATA_COLUMNS,
     FeatureExtractionError,
     extract_feature_parquets,
     load_feature_spec,
@@ -188,6 +189,8 @@ class FeatureExtractionTests(unittest.TestCase):
                         *IDENTIFIER_COLUMNS,
                         *load_feature_spec(item.technique).feature_names,
                     )
+                    if item.technique == "wiping":
+                        expected = (*expected, *WIPING_METADATA_COLUMNS)
                     self.assertEqual(item.columns, expected)
                     self.assertTrue(item.parquet_path.is_file())
 
@@ -258,6 +261,140 @@ class FeatureExtractionTests(unittest.TestCase):
                     [str(root / "features" / "wiping.parquet")],
                 ).fetchone()
                 self.assertEqual(missing, (None, None, 1, 1))
+
+                wiping_columns = tuple(
+                    row[0]
+                    for row in connection.execute(
+                        "DESCRIBE SELECT * FROM read_parquet(?)",
+                        [str(root / "features" / "wiping.parquet")],
+                    ).fetchall()
+                )
+                self.assertEqual(
+                    wiping_columns,
+                    (
+                        *IDENTIFIER_COLUMNS,
+                        *load_feature_spec("wiping").feature_names,
+                        *WIPING_METADATA_COLUMNS,
+                    ),
+                )
+                self.assertNotIn("label", wiping_columns)
+            finally:
+                connection.close()
+
+    def test_wiping_uses_union_candidates_without_changing_other_detectors(self) -> None:
+        with TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            database_path = self._create_analysis(root)
+            with open_database(database_path) as connection:
+                connection.executemany(
+                    """
+                    INSERT INTO parsed.usn (
+                        analysis_id, source_row_number, usn, entry_number,
+                        sequence_number, timestamp, reason_names, file_name
+                    ) VALUES ('analysis-1', ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    [
+                        (
+                            100, 100, 42, 2, "2026-01-01 00:00:10",
+                            "DataOverwrite|Close", "wiped.txt",
+                        ),
+                        (
+                            101, 101, 42, 2, "2026-01-01 00:00:11",
+                            "FileDelete|Close", "wiped.txt",
+                        ),
+                        (
+                            102, 102, 42, 3, "2026-01-01 00:00:12",
+                            "RenameNewName|Close", "latest-evidence.txt",
+                        ),
+                    ],
+                )
+                connection.execute(
+                    """
+                    INSERT INTO parsed.logfile (
+                        analysis_id, source_row_number, lsn, redo_op_name,
+                        target_entry, target_sequence
+                    ) VALUES (
+                        'analysis-1', 100, 100,
+                        'DeallocateFileRecordSegment', 99, 1
+                    )
+                    """
+                )
+
+            result = extract_feature_parquets(
+                database_path=database_path,
+                output_directory=root / "features",
+                analysis_id="analysis-1",
+            )
+
+            self.assertEqual(
+                [(item.technique, item.row_count) for item in result.artifacts],
+                [("hiding", 2), ("wiping", 4), ("timestomping", 2)],
+            )
+            connection = duckdb.connect()
+            try:
+                wiping_path = str(root / "features" / "wiping.parquet")
+                reused = connection.execute(
+                    """
+                    SELECT
+                        filename,
+                        mft_unnamed_data_present,
+                        mft_state_active,
+                        mft_state_reused,
+                        mft_state_missing_or_unknown,
+                        usn_data_overwrite_record_count,
+                        usn_file_delete_record_count
+                    FROM read_parquet(?)
+                    WHERE entry_number = 42 AND sequence_number = 2
+                    """,
+                    [wiping_path],
+                ).fetchone()
+                self.assertEqual(reused, ("wiped.txt", None, 0, 1, 0, 1, 1))
+
+                log_only = connection.execute(
+                    """
+                    SELECT
+                        filename,
+                        mft_state_active,
+                        mft_state_reused,
+                        mft_state_missing_or_unknown,
+                        logfile_target_base_frs_deallocate_count
+                    FROM read_parquet(?)
+                    WHERE entry_number = 99 AND sequence_number = 1
+                    """,
+                    [wiping_path],
+                ).fetchone()
+                self.assertEqual(
+                    log_only,
+                    ("UNKNOWN_ENTRY_99_SEQ_1", 0, 0, 1, 1),
+                )
+
+                metadata_rows = connection.execute(
+                    """
+                    SELECT
+                        entry_number,
+                        sequence_number,
+                        filename,
+                        filename_source,
+                        filename_resolved,
+                        observed_in_mft,
+                        observed_in_usn,
+                        observed_in_logfile,
+                        mft_state
+                    FROM read_parquet(?)
+                    WHERE (entry_number = 42 AND sequence_number IN (2, 3))
+                       OR entry_number = 99
+                    ORDER BY entry_number, sequence_number
+                    """,
+                    [wiping_path],
+                ).fetchall()
+                self.assertEqual(
+                    metadata_rows,
+                    [
+                        (42, 2, "wiped.txt", "usn_latest", True, False, True, False, "reused"),
+                        (42, 3, "latest-evidence.txt", "usn_latest", True, True, True, True, "active"),
+                        (99, 1, "UNKNOWN_ENTRY_99_SEQ_1", "placeholder", False, False, False, True, "missing"),
+                    ],
+                )
             finally:
                 connection.close()
 
@@ -301,12 +438,15 @@ class FeatureExtractionTests(unittest.TestCase):
 
             self.assertEqual([item.row_count for item in result.artifacts], [0, 0, 0])
             for item in result.artifacts:
+                expected = (
+                    *IDENTIFIER_COLUMNS,
+                    *load_feature_spec(item.technique).feature_names,
+                )
+                if item.technique == "wiping":
+                    expected = (*expected, *WIPING_METADATA_COLUMNS)
                 self.assertEqual(
                     item.columns,
-                    (
-                        *IDENTIFIER_COLUMNS,
-                        *load_feature_spec(item.technique).feature_names,
-                    ),
+                    expected,
                 )
 
 

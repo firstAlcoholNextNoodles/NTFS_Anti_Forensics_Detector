@@ -22,6 +22,14 @@ IDENTIFIER_COLUMNS: Final = (
     "sequence_number",
     "filename",
 )
+WIPING_METADATA_COLUMNS: Final = (
+    "filename_source",
+    "filename_resolved",
+    "observed_in_mft",
+    "observed_in_usn",
+    "observed_in_logfile",
+    "mft_state",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,7 +120,12 @@ def _validate_query_contract(
     analysis_id: str,
 ) -> tuple[str, ...]:
     spec = load_feature_spec(technique)
-    expected = (*IDENTIFIER_COLUMNS, *spec.feature_names)
+    expected_features = (*IDENTIFIER_COLUMNS, *spec.feature_names)
+    expected = (
+        (*expected_features, *WIPING_METADATA_COLUMNS)
+        if technique == "wiping"
+        else expected_features
+    )
     actual = _query_columns(connection, query, analysis_id)
     if actual != expected:
         missing = sorted(set(expected) - set(actual))
@@ -123,7 +136,11 @@ def _validate_query_contract(
             stage="query_contract_validation",
             technique=technique,
         )
-    return actual
+    return expected
+
+
+def _quoted_columns(columns: tuple[str, ...]) -> str:
+    return ", ".join('"' + item.replace('"', '""') + '"' for item in columns)
 
 
 def _copy_query_to_parquet(
@@ -132,9 +149,11 @@ def _copy_query_to_parquet(
     query: str,
     analysis_id: str,
     parquet_path: Path,
+    columns: tuple[str, ...],
 ) -> None:
     connection.execute(
-        f"COPY ({query}) TO {_quote_string(parquet_path)} "
+        f"COPY (SELECT {_quoted_columns(columns)} FROM ({query}) AS rows) "
+        f"TO {_quote_string(parquet_path)} "
         "(FORMAT PARQUET, COMPRESSION ZSTD)",
         [analysis_id],
     )
@@ -169,7 +188,8 @@ def extract_feature_parquets(
     The analysis DuckDB is opened read-only.  All three Parquets are first
     written to private temporary paths and are published only after their
     schemas have been validated against the packaged CSV specifications.
-    Existing output files are never overwritten.
+    Wiping candidate metadata is appended after the 38 canonical model
+    Features in the same Parquet. Existing output files are never overwritten.
     """
 
     if not analysis_id or not analysis_id.strip():
@@ -215,6 +235,7 @@ def extract_feature_parquets(
                         query=query,
                         analysis_id=analysis_id,
                         parquet_path=temporary_paths[technique],
+                        columns=expected_columns,
                     )
                     row_count, actual_columns = _inspect_parquet(
                         connection,
@@ -251,8 +272,12 @@ def extract_feature_parquets(
             stage="parquet_publish",
         ) from error
     finally:
+        expected_publication_count = len(final_paths)
         for path in (*temporary_paths.values(), *published_paths):
-            if path in published_paths and len(published_paths) == len(final_paths):
+            if (
+                path in published_paths
+                and len(published_paths) == expected_publication_count
+            ):
                 continue
             try:
                 path.unlink(missing_ok=True)
@@ -264,7 +289,7 @@ def extract_feature_parquets(
             technique=technique,
             parquet_path=final_paths[technique],
             row_count=row_count,
-            feature_count=len(columns) - len(IDENTIFIER_COLUMNS),
+            feature_count=len(load_feature_spec(technique).feature_names),
             columns=columns,
         )
         for technique, row_count, columns in staged_results
