@@ -15,6 +15,15 @@ Feature를 추출한 뒤 Hiding, Wiping, Timestomping 모델을 순차 실행하
   → 터미널 결과 및 result.csv 생성
 ```
 
+현재 포함된 모델 번들은 다음과 같으며, 각 번들의 manifest와 Feature Schema를
+실행 계약으로 사용합니다.
+
+| 기법 | 모델 형식 | 모델 Feature 수 | 결측값 처리 |
+|---|---|---:|---|
+| Hiding | XGBoost UBJ (`model.ubj`) | 31 | XGBoost 내부 처리 |
+| Wiping | CatBoost CBM (`model.cbm`) | 47 | CatBoost 내부 처리 |
+| Timestomping | scikit-learn Pipeline (`model.joblib`) | 40 | Pipeline 내부 중앙값 대치 |
+
 ## 실행 환경
 
 - Python `3.12.x` (`>=3.12,<3.13`)
@@ -34,9 +43,133 @@ rustc --version
 cargo --version
 ```
 
-## 로컬 개발 환경 구성
+macOS에서는 XGBoost 실행에 OpenMP 런타임이 필요합니다. Homebrew를 사용하는
+경우 다음 명령으로 설치합니다.
 
-저장소 루트에서 Python 3.12 가상환경을 만들고 활성화합니다.
+```shell
+brew install libomp
+```
+
+## Git clone 후 운영체제별 빌드 및 설치
+
+아래 과정은 모델과 현재 운영체제용 Rust Parser를 포함한 도구를 소스에서
+빌드하여 Python 가상환경에 설치합니다. 지원·검증된 대상은 Linux x86-64,
+Windows x86-64, macOS Apple Silicon 및 macOS Intel입니다. Git, Python
+3.12.x, Rust stable toolchain과 Cargo가 먼저 설치되어 있어야 합니다.
+
+### macOS
+
+Python 3.12와 `libomp`가 없다면 먼저 설치합니다. Rust가 없다면 공식
+`rustup` 설치 명령을 실행한 뒤 새 셸을 열거나 Cargo 환경을 불러옵니다.
+
+```shell
+brew install python@3.12 libomp
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source "$HOME/.cargo/env"
+
+git --version
+python3.12 --version
+rustc --version
+cargo --version
+
+git clone https://github.com/firstAlcoholNextNoodles/NTFS_Anti_Forensics_Detector.git
+cd NTFS_Anti_Forensics_Detector
+
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip setuptools wheel
+python scripts/build_parser.py
+python -m pip install .
+ntfs-af --help
+```
+
+이미 설치된 Python, Rust 또는 `libomp`는 다시 설치할 필요가 없습니다.
+
+### Linux x86-64
+
+배포판에 맞는 방법으로 Git과 Python 3.12를 먼저 설치합니다. Rust가 없다면
+다음 `rustup` 명령으로 설치합니다.
+
+```shell
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source "$HOME/.cargo/env"
+
+git --version
+python3.12 --version
+rustc --version
+cargo --version
+
+git clone https://github.com/firstAlcoholNextNoodles/NTFS_Anti_Forensics_Detector.git
+cd NTFS_Anti_Forensics_Detector
+
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip setuptools wheel
+python scripts/build_parser.py
+python -m pip install .
+ntfs-af --help
+```
+
+### Windows x86-64 PowerShell
+
+Git, Python 3.12, Rust stable 및 MSVC C++ Build Tools를 먼저 설치합니다. 새
+PowerShell에서 다음 순서로 실행합니다.
+
+```powershell
+git --version
+py -3.12 --version
+rustc --version
+cargo --version
+
+git clone https://github.com/firstAlcoholNextNoodles/NTFS_Anti_Forensics_Detector.git
+Set-Location NTFS_Anti_Forensics_Detector
+
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip setuptools wheel
+python scripts/build_parser.py
+python -m pip install .
+ntfs-af --help
+```
+
+PowerShell 실행 정책 때문에 가상환경 활성화가 차단되면 조직 또는 시스템의
+보안 정책을 확인한 뒤 허용된 방법으로 활성화해야 합니다.
+
+### 분석 실행
+
+가상환경이 활성화된 상태에서 대화형으로 실행할 수 있습니다.
+
+```shell
+ntfs-af
+```
+
+또는 네 경로를 모두 단축 옵션으로 지정합니다. macOS와 Linux 예시는 다음과
+같습니다.
+
+```shell
+ntfs-af \
+  -m '/evidence/$MFT' \
+  -j '/evidence/$J' \
+  -l '/evidence/$LogFile' \
+  -o '/analysis/output'
+```
+
+Windows PowerShell에서는 다음과 같이 실행합니다.
+
+```powershell
+ntfs-af `
+  -m 'C:\evidence\$MFT' `
+  -j 'C:\evidence\$J' `
+  -l 'C:\evidence\$LogFile' `
+  -o 'C:\analysis\output'
+```
+
+두 실행 방식 모두 입력 요약을 확인한 뒤 `Y`를 입력해야 분석을 시작합니다.
+
+## 로컬 개발용 editable 설치
+
+소스 수정 내용을 재설치 없이 반영하려면 저장소 루트에서 Python 3.12
+가상환경을 만들고 editable 모드로 설치합니다.
 
 macOS 또는 Linux:
 
@@ -70,7 +203,9 @@ ntfs-af --help
 src/ntfs_anti_forensics_detector/resources/parser/<rust-target>/
 ```
 
-다른 Rust target을 로컬에 미리 설치했다면 다음처럼 지정할 수 있습니다.
+다른 Rust target과 해당 target용 링커·컴파일 도구를 로컬에 준비했다면 다음처럼
+지정할 수 있습니다. `rustup target add`는 Rust 표준 라이브러리만 추가하므로
+다른 운영체제로 크로스 컴파일할 때 필요한 링커까지 설치하지는 않습니다.
 
 ```shell
 rustup target add x86_64-unknown-linux-gnu
@@ -120,6 +255,10 @@ $LogFile
 
 세 입력은 서로 다른 비어 있지 않은 일반 파일이어야 합니다. 입력 파일은
 읽기 전용으로 사용하며, Parser 실행 전후의 크기와 SHA-256을 비교합니다.
+
+출력 루트는 심볼릭 링크가 아닌 디렉터리여야 하며, 존재하지 않는 경우 도구가
+생성합니다. 출력 루트가 존재하면 해당 디렉터리에, 존재하지 않으면 그 상위
+디렉터리에 쓰기 권한이 있어야 합니다.
 
 셸에서 `$`는 변수 기호로 해석될 수 있으므로 경로를 따옴표로 감싸는 것을
 권장합니다.
@@ -267,6 +406,9 @@ result = run_parser(
     output_directory="/analysis/parsed",
 )
 ```
+
+`output_directory`는 Parser가 원자적으로 생성하므로 호출 전에 존재하지 않아야
+합니다. 이미 존재하는 디렉터리나 파일은 덮어쓰지 않습니다.
 
 전체 파이프라인은 검증된 `ArtifactPaths`와 오케스트레이터로 실행합니다.
 
