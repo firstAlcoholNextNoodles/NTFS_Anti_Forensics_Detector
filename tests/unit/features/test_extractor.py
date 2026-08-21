@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from hashlib import sha256
+import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -17,11 +18,17 @@ from ntfs_anti_forensics_detector.features import (
     load_feature_spec,
 )
 from ntfs_anti_forensics_detector.features.udfs import (
+    filename_bidi_control_count,
+    filename_zero_width_count,
     hex_entropy,
     hex_nonzero_ratio,
     hex_nonzero_run_max,
     hex_pattern_score,
+    hex_prefix_nonzero_run,
+    hex_prefix_printable_run,
+    hex_printable_ratio,
     hex_zero_ratio,
+    ntfs_filetime_unix_ns,
 )
 from ntfs_anti_forensics_detector.storage import initialize_database, open_database
 
@@ -45,7 +52,15 @@ class FeatureUdfTests(unittest.TestCase):
         self.assertEqual(hex_zero_ratio("00000000"), 1.0)
         self.assertEqual(hex_nonzero_ratio("00010203"), 0.75)
         self.assertEqual(hex_nonzero_run_max("000102030004"), 3)
+        self.assertEqual(hex_prefix_nonzero_run("01020003"), 2)
+        self.assertEqual(hex_prefix_printable_run("41420043"), 2)
+        self.assertAlmostEqual(hex_printable_ratio("00414201"), 2 / 3)
         self.assertEqual(hex_pattern_score("010201020102"), 1.0)
+        self.assertEqual(filename_bidi_control_count("safe\u202efile"), 1)
+        self.assertEqual(filename_zero_width_count("a\u200bb\ufeff"), 2)
+        filetime_epoch = 116_444_736_000_000_000
+        payload = filetime_epoch.to_bytes(8, "little").hex()
+        self.assertEqual(ntfs_filetime_unix_ns(payload, 0), 0)
 
 
 class FeatureExtractionTests(unittest.TestCase):
@@ -178,7 +193,7 @@ class FeatureExtractionTests(unittest.TestCase):
 
             self.assertEqual(
                 [(item.technique, item.row_count, item.feature_count) for item in result.artifacts],
-                [("hiding", 2, 25), ("wiping", 2, 38), ("timestomping", 2, 20)],
+                [("hiding", 2, 31), ("wiping", 2, 47), ("timestomping", 2, 40)],
             )
             self.assertEqual(sha256(database_path.read_bytes()).hexdigest(), before)
 
@@ -193,6 +208,13 @@ class FeatureExtractionTests(unittest.TestCase):
                         expected = (*expected, *WIPING_METADATA_COLUMNS)
                     self.assertEqual(item.columns, expected)
                     self.assertTrue(item.parquet_path.is_file())
+                    described = connection.execute(
+                        "DESCRIBE SELECT * FROM read_parquet(?)",
+                        [str(item.parquet_path)],
+                    ).fetchall()
+                    types_by_name = {row[0]: row[1] for row in described}
+                    for feature_name in load_feature_spec(item.technique).feature_names:
+                        self.assertEqual(types_by_name[feature_name], "FLOAT")
 
                 hiding = connection.execute(
                     """
@@ -201,6 +223,9 @@ class FeatureExtractionTests(unittest.TestCase):
                         hiding_ads_content_entropy,
                         hiding_mft_slack_nonzero_ratio,
                         hiding_mft_slack_nonzero_run_max,
+                        hiding_mft_slack_prefix_nonzero_run,
+                        hiding_mft_slack_prefix_printable_run,
+                        hiding_mft_slack_printable_ratio,
                         hiding_cross_artifact_presence_count,
                         hiding_log_attribute_add_count,
                         hiding_usn_named_data_event_count
@@ -208,7 +233,7 @@ class FeatureExtractionTests(unittest.TestCase):
                     """,
                     [str(root / "features" / "hiding.parquet")],
                 ).fetchone()
-                self.assertEqual(hiding, (1, 2.0, 0.75, 3, 3, 1, 2))
+                self.assertEqual(hiding, (1, 2.0, 0.75, 3, 0, 0, 0.0, 3, 1, 2))
 
                 no_ads = connection.execute(
                     """
@@ -238,16 +263,24 @@ class FeatureExtractionTests(unittest.TestCase):
                 timestomping = connection.execute(
                     """
                     SELECT
-                        mft_si_fn_created_abs_ns,
-                        usn_basic_created_delta_ns,
+                        ts_mft_created_abs_log_seconds,
+                        ts_usn_created_abs_log_seconds,
                         log_si_candidate_count,
-                        log_si_max_forward_ns,
-                        log_si_forward_field_count
+                        log_si_forward_field_count,
+                        log_si_mac_changed_field_count,
+                        cross_mft_log_mac_support_count,
+                        mft_created_fn_median_signed_log_seconds,
+                        log_created_changed_count,
+                        mft_created_minus_usn_basic_signed_log_seconds__case_rz
                     FROM read_parquet(?) WHERE entry_number = 42
                     """,
                     [str(root / "features" / "timestomping.parquet")],
                 ).fetchone()
-                self.assertEqual(timestomping, (1_000_000_000.0, 3_000_000_000.0, 1.0, 1_000.0, 4.0))
+                self.assertAlmostEqual(timestomping[0], math.log1p(1.0), places=6)
+                self.assertAlmostEqual(timestomping[1], math.log1p(3.0), places=6)
+                self.assertEqual(timestomping[2:6], (1.0, 4.0, 3.0, 3.0))
+                self.assertAlmostEqual(timestomping[6], -math.log1p(1.0), places=6)
+                self.assertEqual(timestomping[7:], (1.0, 0.0))
 
                 missing = connection.execute(
                     """
@@ -255,12 +288,13 @@ class FeatureExtractionTests(unittest.TestCase):
                         usn_data_overwrite_record_count,
                         logfile_target_resident_data_update_record_count,
                         usn_order_missing_or_unknown,
-                        log_order_missing_or_unknown
+                        log_order_missing_or_unknown,
+                        cross_usn_log_resident_sequence_both
                     FROM read_parquet(?) WHERE entry_number = 43
                     """,
                     [str(root / "features" / "wiping.parquet")],
                 ).fetchone()
-                self.assertEqual(missing, (None, None, 1, 1))
+                self.assertEqual(missing, (None, None, 1, 1, 0))
 
                 wiping_columns = tuple(
                     row[0]
@@ -281,7 +315,7 @@ class FeatureExtractionTests(unittest.TestCase):
             finally:
                 connection.close()
 
-    def test_wiping_uses_union_candidates_without_changing_other_detectors(self) -> None:
+    def test_all_detectors_use_union_candidates(self) -> None:
         with TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
             database_path = self._create_analysis(root)
@@ -328,7 +362,7 @@ class FeatureExtractionTests(unittest.TestCase):
 
             self.assertEqual(
                 [(item.technique, item.row_count) for item in result.artifacts],
-                [("hiding", 2), ("wiping", 4), ("timestomping", 2)],
+                [("hiding", 4), ("wiping", 4), ("timestomping", 4)],
             )
             connection = duckdb.connect()
             try:
@@ -340,7 +374,6 @@ class FeatureExtractionTests(unittest.TestCase):
                         mft_unnamed_data_present,
                         mft_state_active,
                         mft_state_reused,
-                        mft_state_missing_or_unknown,
                         usn_data_overwrite_record_count,
                         usn_file_delete_record_count
                     FROM read_parquet(?)
@@ -348,7 +381,7 @@ class FeatureExtractionTests(unittest.TestCase):
                     """,
                     [wiping_path],
                 ).fetchone()
-                self.assertEqual(reused, ("wiped.txt", None, 0, 1, 0, 1, 1))
+                self.assertEqual(reused, ("wiped.txt", None, 0, 1, 1, 1))
 
                 log_only = connection.execute(
                     """
@@ -356,7 +389,6 @@ class FeatureExtractionTests(unittest.TestCase):
                         filename,
                         mft_state_active,
                         mft_state_reused,
-                        mft_state_missing_or_unknown,
                         logfile_target_base_frs_deallocate_count
                     FROM read_parquet(?)
                     WHERE entry_number = 99 AND sequence_number = 1
@@ -365,7 +397,54 @@ class FeatureExtractionTests(unittest.TestCase):
                 ).fetchone()
                 self.assertEqual(
                     log_only,
-                    ("UNKNOWN_ENTRY_99_SEQ_1", 0, 0, 1, 1),
+                    ("UNKNOWN_ENTRY_99_SEQ_1", 0, 0, 1),
+                )
+
+                hiding_path = str(root / "features" / "hiding.parquet")
+                hiding_union_rows = connection.execute(
+                    """
+                    SELECT
+                        entry_number,
+                        sequence_number,
+                        filename,
+                        hiding_cross_artifact_presence_count
+                    FROM read_parquet(?)
+                    WHERE (entry_number = 42 AND sequence_number = 2)
+                       OR entry_number = 99
+                    ORDER BY entry_number
+                    """,
+                    [hiding_path],
+                ).fetchall()
+                self.assertEqual(
+                    hiding_union_rows,
+                    [
+                        (42, 2, "wiped.txt", 1.0),
+                        (99, 1, "UNKNOWN_ENTRY_99_SEQ_1", 1.0),
+                    ],
+                )
+
+                timestomping_path = str(root / "features" / "timestomping.parquet")
+                timestomping_union_rows = connection.execute(
+                    """
+                    SELECT
+                        entry_number,
+                        sequence_number,
+                        raw_mft_available,
+                        raw_usn_available,
+                        raw_log_si_available
+                    FROM read_parquet(?)
+                    WHERE (entry_number = 42 AND sequence_number = 2)
+                       OR entry_number = 99
+                    ORDER BY entry_number
+                    """,
+                    [timestomping_path],
+                ).fetchall()
+                self.assertEqual(
+                    timestomping_union_rows,
+                    [
+                        (42, 2, 0.0, 1.0, 0.0),
+                        (99, 1, 0.0, 0.0, 1.0),
+                    ],
                 )
 
                 metadata_rows = connection.execute(

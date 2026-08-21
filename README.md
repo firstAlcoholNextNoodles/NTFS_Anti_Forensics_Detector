@@ -285,13 +285,15 @@ result = run_analysis(
 print(result.report.path)
 ```
 
-## Wiping 후보와 추적 메타데이터
+## Feature 후보와 Wiping 추적 메타데이터
 
-Wiping은 MFT, USN, LogFile의 파일 키를 UNION하여 후보를 만든 뒤 세
-아티팩트 집계를 LEFT JOIN합니다. 삭제되거나 sequence가 재사용되어 현재
-MFT에 정확한 파일 키가 없는 후보도 `wiping.parquet`에 포함됩니다.
+세 기법 모두 MFT, USN, LogFile의 파일 키를 UNION하여 후보를 만든 뒤 세
+아티팩트 집계를 LEFT JOIN합니다. 따라서 한 아티팩트에만 존재하는 정확한
+`entry_number + sequence_number` 키도 Feature 후보에서 제외되지 않습니다.
+현재 spec에 따라 Hiding 31개, Wiping 47개, Timestomping 40개의 Feature를
+각 Parquet에 기록합니다.
 
-`wiping.parquet`에는 식별자와 기존 38개 모델 Feature 뒤에 다음 후보 추적
+`wiping.parquet`에는 식별자와 spec에 정의된 모델 Feature 뒤에 다음 후보 추적
 메타데이터가 함께 저장됩니다.
 
 ```text
@@ -306,5 +308,5 @@ mft_state
 USN의 최신 파일명을 우선 사용하고 정확한 MFT 파일명으로 보완합니다. 이름을
 복원할 수 없는 LogFile-only 후보는 `UNKNOWN_ENTRY_<entry>_SEQ_<sequence>`
 placeholder로 보존합니다. Ground truth와 학습 label은 도구 Feature 추출에
-사용하지 않습니다. Wiping 모델 Adapter는 이름이 명시된 38개 Feature만
-선택하므로 뒤에 추가된 메타데이터는 모델 입력에서 제외됩니다.
+사용하지 않습니다. 모델 Adapter는 각 번들의 `feature_schema.json`에 명시된
+Feature만 선택하므로 Wiping 추적 메타데이터는 모델 입력에서 제외됩니다.

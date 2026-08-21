@@ -10,7 +10,25 @@ from typing import Final
 from .errors import FeatureSpecError
 
 SUPPORTED_TECHNIQUES: Final = ("hiding", "wiping", "timestomping")
-_EXPECTED_HEADERS: Final = ("feature_name", "duckdb_formula", "meaning")
+_EXPECTED_HEADERS: Final = (
+    "technique",
+    "feature_order",
+    "feature_name",
+    "category",
+    "subcategory",
+    "source_artifacts",
+    "parser_output_fields",
+    "calculation",
+    "dtype",
+    "unit_or_range",
+    "entity_key",
+    "missing_value_semantics",
+    "definition",
+    "detection_rationale",
+    "normal_counterexample",
+    "limitations",
+    "final_validation_decision",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,11 +81,31 @@ def load_feature_spec(technique: str) -> FeatureSpec:
     seen_names: set[str] = set()
     for row_number, row in enumerate(rows, start=2):
         name = row["feature_name"].strip()
-        formula = row["duckdb_formula"].strip()
-        meaning = row["meaning"].strip()
+        formula = row["calculation"].strip()
+        meaning = row["definition"].strip()
         if not name or not formula or not meaning:
             raise FeatureSpecError(
                 f"Blank required value in {path} at CSV row {row_number}"
+            )
+        if row["technique"].strip().lower() != technique:
+            raise FeatureSpecError(
+                f"Technique mismatch in {path} at CSV row {row_number}"
+            )
+        try:
+            feature_order = int(row["feature_order"])
+        except ValueError as error:
+            raise FeatureSpecError(
+                f"Invalid feature_order in {path} at CSV row {row_number}"
+            ) from error
+        if feature_order != row_number - 1:
+            raise FeatureSpecError(
+                f"Non-sequential feature_order in {path} at CSV row {row_number}: "
+                f"expected {row_number - 1}, got {feature_order}"
+            )
+        if row["dtype"].strip() != "float32":
+            raise FeatureSpecError(
+                f"Unsupported dtype in {path} at CSV row {row_number}: "
+                f"{row['dtype']!r}"
             )
         if name in seen_names:
             raise FeatureSpecError(f"Duplicate Feature name in {path}: {name}")
