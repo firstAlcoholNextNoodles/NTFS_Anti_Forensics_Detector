@@ -210,197 +210,14 @@ def _select_features(frame, bundle: ModelBundle):
     return selected
 
 
-def _required_list(
-    value: object,
-    *,
-    field: str,
-    bundle: ModelBundle,
-) -> list[object]:
-    if not isinstance(value, list):
-        raise _inference_error(
-            f"{bundle.technique} preprocessing field {field} must be a list",
-            stage="preprocessing_contract",
-            technique=bundle.technique,
-            path=bundle.preprocessing_path,
-        )
-    return value
-
-
-def _prepare_wiping_features(features, bundle: ModelBundle):
-    try:
-        import numpy as np
-        import pandas as pd
-    except ImportError as error:
-        raise _inference_error(
-            "NumPy and pandas are required for Wiping preprocessing",
-            stage="runtime_dependency",
-            technique=bundle.technique,
-            path=bundle.root,
-        ) from error
-
-    preprocessing = bundle.preprocessing
-    if (
-        preprocessing.get("input_dtype") != "float32"
-        or preprocessing.get("model_input_dtype") != "float32"
-        or preprocessing.get("replace_positive_infinity_with") != "NaN"
-        or preprocessing.get("replace_negative_infinity_with") != "NaN"
-    ):
-        raise _inference_error(
-            "Wiping preprocessing numeric conversion contract is invalid",
-            stage="preprocessing_contract",
-            technique=bundle.technique,
-            path=bundle.preprocessing_path,
-        )
-    input_order = _required_list(
-        preprocessing.get("input_feature_order"),
-        field="input_feature_order",
-        bundle=bundle,
-    )
-    if input_order != list(bundle.feature_names):
-        raise _inference_error(
-            "Wiping preprocessing input order does not match Feature Schema",
-            stage="preprocessing_contract",
-            technique=bundle.technique,
-            path=bundle.preprocessing_path,
-        )
-
-    imputation = preprocessing.get("imputation")
-    if (
-        not isinstance(imputation, dict)
-        or imputation.get("strategy") != "median"
-        or imputation.get("keep_empty_features") is not True
-    ):
-        raise _inference_error(
-            "Wiping preprocessing must declare median imputation",
-            stage="preprocessing_contract",
-            technique=bundle.technique,
-            path=bundle.preprocessing_path,
-        )
-    statistics = imputation.get("statistics_by_feature")
-    if not isinstance(statistics, dict) or set(statistics) != set(bundle.feature_names):
-        raise _inference_error(
-            "Wiping median statistics do not match Feature Schema",
-            stage="preprocessing_contract",
-            technique=bundle.technique,
-            path=bundle.preprocessing_path,
-        )
-    try:
-        median_values = np.asarray(
-            [statistics[name] for name in bundle.feature_names],
-            dtype=np.float32,
-        )
-    except (TypeError, ValueError) as error:
-        raise _inference_error(
-            f"Wiping median statistics are invalid: {error}",
-            stage="preprocessing_contract",
-            technique=bundle.technique,
-            path=bundle.preprocessing_path,
-        ) from error
-    if not np.isfinite(median_values).all():
-        raise _inference_error(
-            "Wiping median statistics must all be finite",
-            stage="preprocessing_contract",
-            technique=bundle.technique,
-            path=bundle.preprocessing_path,
-        )
-
-    indicator = preprocessing.get("missing_indicator")
-    if (
-        not isinstance(indicator, dict)
-        or indicator.get("enabled") is not True
-        or indicator.get("append_after_imputed_features") is not True
-    ):
-        raise _inference_error(
-            "Wiping missing indicators must be enabled",
-            stage="preprocessing_contract",
-            technique=bundle.technique,
-            path=bundle.preprocessing_path,
-        )
-    indices = _required_list(
-        indicator.get("source_feature_indices"),
-        field="missing_indicator.source_feature_indices",
-        bundle=bundle,
-    )
-    names = _required_list(
-        indicator.get("source_feature_names"),
-        field="missing_indicator.source_feature_names",
-        bundle=bundle,
-    )
-    if (
-        not indices
-        or any(not isinstance(index, int) for index in indices)
-        or len(set(indices)) != len(indices)
-        or any(index < 0 or index >= len(bundle.feature_names) for index in indices)
-        or names != [bundle.feature_names[index] for index in indices]
-    ):
-        raise _inference_error(
-            "Wiping missing indicator indices and names do not match",
-            stage="preprocessing_contract",
-            technique=bundle.technique,
-            path=bundle.preprocessing_path,
-        )
-
-    try:
-        missing_indicator_value = np.float32(indicator["indicator_value_when_missing"])
-        present_indicator_value = np.float32(indicator["indicator_value_when_present"])
-    except (KeyError, TypeError, ValueError, OverflowError) as error:
-        raise _inference_error(
-            f"Wiping missing indicator values are invalid: {error}",
-            stage="preprocessing_contract",
-            technique=bundle.technique,
-            path=bundle.preprocessing_path,
-        ) from error
-    if not (
-        np.isfinite(missing_indicator_value)
-        and np.isfinite(present_indicator_value)
-    ):
-        raise _inference_error(
-            "Wiping missing indicator values must be finite",
-            stage="preprocessing_contract",
-            technique=bundle.technique,
-            path=bundle.preprocessing_path,
-        )
-
-    raw_values = features.to_numpy(dtype=np.float32, copy=True)
-    missing_before_imputation = np.isnan(raw_values)
-    imputed_values = np.where(
-        missing_before_imputation,
-        median_values[np.newaxis, :],
-        raw_values,
-    ).astype(np.float32, copy=False)
-    indicators = np.where(
-        missing_before_imputation[:, indices],
-        missing_indicator_value,
-        present_indicator_value,
-    ).astype(np.float32, copy=False)
-    model_values = np.concatenate((imputed_values, indicators), axis=1)
-
-    model_order = _required_list(
-        preprocessing.get("model_input_order"),
-        field="model_input_order",
-        bundle=bundle,
-    )
-    expected_order = [
-        *bundle.feature_names,
-        *(f"{bundle.feature_names[index]}__missing" for index in indices),
-    ]
-    if model_order != expected_order or model_values.shape[1] != bundle.model_input_count:
-        raise _inference_error(
-            "Wiping 38-to-64 model input contract does not match preprocessing.json",
-            stage="preprocessing_contract",
-            technique=bundle.technique,
-            path=bundle.preprocessing_path,
-        )
-    return pd.DataFrame(model_values, columns=model_order, dtype=np.float32)
-
-
 def _load_model(bundle: ModelBundle):
-    if bundle.technique == "hiding":
+    runtime = bundle.manifest["model_runtime"]
+    if runtime == "scikit-learn/joblib":
         try:
             import joblib
         except ImportError as error:
             raise _inference_error(
-                "joblib is required for Hiding inference",
+                "joblib is required for scikit-learn model inference",
                 stage="runtime_dependency",
                 technique=bundle.technique,
                 path=bundle.model_path,
@@ -409,42 +226,91 @@ def _load_model(bundle: ModelBundle):
             return joblib.load(bundle.model_path)
         except Exception as error:
             raise _inference_error(
-                f"Cannot load Hiding model: {error}",
+                f"Cannot load {bundle.technique} joblib model: {error}",
                 stage="model_load",
                 technique=bundle.technique,
                 path=bundle.model_path,
             ) from error
 
-    try:
-        from xgboost import XGBClassifier
-    except ImportError as error:
-        raise _inference_error(
-            "XGBoost is required for model inference",
-            stage="runtime_dependency",
-            technique=bundle.technique,
-            path=bundle.model_path,
-        ) from error
-    try:
-        model = XGBClassifier()
-        model.load_model(bundle.model_path)
-        return model
-    except Exception as error:
-        raise _inference_error(
-            f"Cannot load {bundle.technique} model: {error}",
-            stage="model_load",
-            technique=bundle.technique,
-            path=bundle.model_path,
-        ) from error
+    if runtime == "xgboost":
+        try:
+            from xgboost import XGBClassifier
+        except ImportError as error:
+            raise _inference_error(
+                "XGBoost is required for model inference",
+                stage="runtime_dependency",
+                technique=bundle.technique,
+                path=bundle.model_path,
+            ) from error
+        try:
+            model = XGBClassifier()
+            model.load_model(bundle.model_path)
+            return model
+        except Exception as error:
+            raise _inference_error(
+                f"Cannot load {bundle.technique} XGBoost model: {error}",
+                stage="model_load",
+                technique=bundle.technique,
+                path=bundle.model_path,
+            ) from error
+
+    if runtime == "catboost":
+        try:
+            from catboost import CatBoostClassifier
+        except ImportError as error:
+            raise _inference_error(
+                "CatBoost is required for model inference",
+                stage="runtime_dependency",
+                technique=bundle.technique,
+                path=bundle.model_path,
+            ) from error
+        try:
+            model = CatBoostClassifier()
+            model.load_model(str(bundle.model_path), format="cbm")
+            return model
+        except Exception as error:
+            raise _inference_error(
+                f"Cannot load {bundle.technique} CatBoost model: {error}",
+                stage="model_load",
+                technique=bundle.technique,
+                path=bundle.model_path,
+            ) from error
+
+    raise _inference_error(
+        f"Unsupported model runtime: {runtime!r}",
+        stage="model_contract",
+        technique=bundle.technique,
+        path=bundle.model_path,
+    )
 
 
 def _validate_model_input_count(model: object, bundle: ModelBundle) -> None:
     actual = getattr(model, "n_features_in_", None)
-    if actual is None and hasattr(model, "get_booster"):
-        actual = model.get_booster().num_features()
+    model_feature_names = getattr(model, "feature_names_in_", None)
+    if actual in (None, 0):
+        actual = getattr(model, "feature_count_", None)
+    if actual in (None, 0):
+        model_feature_names = getattr(model, "feature_names_", None)
+        if model_feature_names is not None and len(model_feature_names) > 0:
+            actual = len(model_feature_names)
+    if actual in (None, 0) and hasattr(model, "get_booster"):
+        booster = model.get_booster()
+        actual = booster.num_features()
+        if model_feature_names is None:
+            model_feature_names = booster.feature_names
     if actual is None or int(actual) != bundle.model_input_count:
         raise _inference_error(
             f"{bundle.technique} model expects {actual!r} Features; "
             f"manifest requires {bundle.model_input_count}",
+            stage="model_contract",
+            technique=bundle.technique,
+            path=bundle.model_path,
+        )
+    if model_feature_names is not None and tuple(
+        str(name) for name in model_feature_names
+    ) != bundle.feature_names:
+        raise _inference_error(
+            f"{bundle.technique} model Feature order does not match Feature Schema",
             stage="model_contract",
             technique=bundle.technique,
             path=bundle.model_path,
@@ -641,13 +507,8 @@ def run_technique_inference(
     try:
         with open_packaged_model_bundle(technique) as bundle:
             features = _select_features(frame, bundle)
-            model_input = (
-                _prepare_wiping_features(features, bundle)
-                if technique == "wiping"
-                else features
-            )
             model = _load_model(bundle)
-            labels = _predict_labels(model, model_input, bundle)
+            labels = _predict_labels(model, features, bundle)
     except ModelInferenceError:
         raise
     except ModelBundleError as error:
