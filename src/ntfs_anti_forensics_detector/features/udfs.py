@@ -65,6 +65,42 @@ def hex_nonzero_run_max(value: object) -> int | None:
     return longest
 
 
+def hex_prefix_nonzero_run(value: object) -> int | None:
+    """Return the number of non-zero bytes before the first zero byte."""
+
+    data = bytes_from_hex(value)
+    if not data:
+        return None
+    for index, byte in enumerate(data):
+        if byte == 0:
+            return index
+    return len(data)
+
+
+def hex_prefix_printable_run(value: object) -> int | None:
+    """Return the leading run length of printable ASCII bytes."""
+
+    data = bytes_from_hex(value)
+    if not data:
+        return None
+    for index, byte in enumerate(data):
+        if not 0x20 <= byte <= 0x7E:
+            return index
+    return len(data)
+
+
+def hex_printable_ratio(value: object) -> float | None:
+    """Return printable ASCII bytes divided by non-zero bytes."""
+
+    data = bytes_from_hex(value)
+    if not data:
+        return None
+    nonzero = [byte for byte in data if byte != 0]
+    if not nonzero:
+        return 0.0
+    return sum(0x20 <= byte <= 0x7E for byte in nonzero) / len(nonzero)
+
+
 def hex_pattern_score(value: object) -> float | None:
     """Score repeating non-zero patterns with periods from 1 to 32 bytes."""
 
@@ -106,6 +142,39 @@ def ntfs_filetime_ticks(value: object, field_index: int | None) -> int | None:
     return ticks
 
 
+def ntfs_filetime_unix_ns(value: object, field_index: int | None) -> int | None:
+    """Decode one FILETIME field as signed Unix epoch nanoseconds."""
+
+    ticks = ntfs_filetime_ticks(value, field_index)
+    if ticks is None:
+        return None
+    unix_ns = (ticks - 116_444_736_000_000_000) * 100
+    if not -(2**63) <= unix_ns <= 2**63 - 1:
+        return None
+    return unix_ns
+
+
+def filename_bidi_control_count(value: object) -> int | None:
+    """Count Unicode bidirectional controls used for display spoofing."""
+
+    if not isinstance(value, str):
+        return None
+    return sum(
+        "\u202a" <= character <= "\u202e"
+        or "\u2066" <= character <= "\u2069"
+        for character in value
+    )
+
+
+def filename_zero_width_count(value: object) -> int | None:
+    """Count zero-width Unicode characters in a filename."""
+
+    if not isinstance(value, str):
+        return None
+    zero_width = {"\u200b", "\u200c", "\u200d", "\ufeff"}
+    return sum(character in zero_width for character in value)
+
+
 def register_feature_udfs(connection: duckdb.DuckDBPyConnection) -> None:
     """Register all Feature UDFs on one analysis connection."""
 
@@ -138,6 +207,27 @@ def register_feature_udfs(connection: duckdb.DuckDBPyConnection) -> None:
         null_handling="special",
     )
     connection.create_function(
+        "ntfs_af_hex_prefix_nonzero_run",
+        hex_prefix_nonzero_run,
+        ["VARCHAR"],
+        "UBIGINT",
+        null_handling="special",
+    )
+    connection.create_function(
+        "ntfs_af_hex_prefix_printable_run",
+        hex_prefix_printable_run,
+        ["VARCHAR"],
+        "UBIGINT",
+        null_handling="special",
+    )
+    connection.create_function(
+        "ntfs_af_hex_printable_ratio",
+        hex_printable_ratio,
+        ["VARCHAR"],
+        "DOUBLE",
+        null_handling="special",
+    )
+    connection.create_function(
         "ntfs_af_hex_pattern_score",
         hex_pattern_score,
         ["VARCHAR"],
@@ -149,5 +239,26 @@ def register_feature_udfs(connection: duckdb.DuckDBPyConnection) -> None:
         ntfs_filetime_ticks,
         ["VARCHAR", "INTEGER"],
         "BIGINT",
+        null_handling="special",
+    )
+    connection.create_function(
+        "ntfs_af_filetime_unix_ns",
+        ntfs_filetime_unix_ns,
+        ["VARCHAR", "INTEGER"],
+        "BIGINT",
+        null_handling="special",
+    )
+    connection.create_function(
+        "ntfs_af_filename_bidi_control_count",
+        filename_bidi_control_count,
+        ["VARCHAR"],
+        "UBIGINT",
+        null_handling="special",
+    )
+    connection.create_function(
+        "ntfs_af_filename_zero_width_count",
+        filename_zero_width_count,
+        ["VARCHAR"],
+        "UBIGINT",
         null_handling="special",
     )

@@ -7,19 +7,63 @@ HIDING_QUERY: Final = r"""
 WITH requested_analysis AS (
     SELECT ?::VARCHAR AS analysis_id
 ),
-mft_filtered AS (
-    SELECT m.*
-    FROM parsed.mft AS m
-    WHERE m.analysis_id = (SELECT analysis_id FROM requested_analysis)
-      AND m.entry_number IS NOT NULL
-      AND m.sequence_number IS NOT NULL
-      AND (m.run_run_index = 0 OR m.run_run_index IS NULL)
+mft_rows AS (
+    SELECT *
+    FROM parsed.mft
+    WHERE analysis_id = (SELECT analysis_id FROM requested_analysis)
+      AND entry_number IS NOT NULL
+      AND sequence_number IS NOT NULL
+      AND (run_run_index = 0 OR run_run_index IS NULL)
+),
+mft_candidate_keys AS (
+    SELECT DISTINCT analysis_id, entry_number, sequence_number FROM mft_rows
+),
+usn_candidate_keys AS (
+    SELECT DISTINCT analysis_id, entry_number, sequence_number
+    FROM parsed.usn
+    WHERE analysis_id = (SELECT analysis_id FROM requested_analysis)
+      AND entry_number IS NOT NULL
+      AND sequence_number IS NOT NULL
+),
+log_candidate_keys AS (
+    SELECT DISTINCT
+        analysis_id,
+        target_entry AS entry_number,
+        target_sequence AS sequence_number
+    FROM parsed.logfile
+    WHERE analysis_id = (SELECT analysis_id FROM requested_analysis)
+      AND target_entry IS NOT NULL
+      AND target_sequence IS NOT NULL
+),
+candidate_keys AS (
+    SELECT * FROM mft_candidate_keys
+    UNION
+    SELECT * FROM usn_candidate_keys
+    UNION
+    SELECT * FROM log_candidate_keys
+),
+candidate_sources AS (
+    SELECT
+        c.*,
+        m.entry_number IS NOT NULL AS observed_in_mft,
+        u.entry_number IS NOT NULL AS observed_in_usn,
+        l.entry_number IS NOT NULL AS observed_in_logfile
+    FROM candidate_keys AS c
+    LEFT JOIN mft_candidate_keys AS m USING (
+        analysis_id, entry_number, sequence_number
+    )
+    LEFT JOIN usn_candidate_keys AS u USING (
+        analysis_id, entry_number, sequence_number
+    )
+    LEFT JOIN log_candidate_keys AS l USING (
+        analysis_id, entry_number, sequence_number
+    )
 ),
 mft_enriched AS (
     SELECT
         m.*,
         MAX(si_file_attributes) OVER file_window AS file_si_flags
-    FROM mft_filtered AS m
+    FROM mft_rows AS m
     WINDOW file_window AS (
         PARTITION BY analysis_id, entry_number, sequence_number
     )
@@ -38,12 +82,12 @@ mft_files AS (
                 END,
                 fn_name
         ) FILTER (WHERE fn_name IS NOT NULL))[1] AS filename,
-        BOOL_OR(COALESCE(is_directory, FALSE)) AS is_directory,
+        MAX(CAST(is_directory AS INTEGER)) AS is_directory,
         MAX(attribute_count) AS attribute_count,
         MAX(
             CAST(allocated_size AS BIGINT) - CAST(used_size AS BIGINT)
         ) AS record_slack_size,
-        MAX(slack_hex) AS slack_hex,
+        arg_max(slack_hex, length(slack_hex)) AS slack_hex,
         MAX(file_si_flags) AS si_flags,
         MAX(fn_flags) FILTER (WHERE fn_flags IS NOT NULL) AS fn_flags,
         MAX(
@@ -70,7 +114,7 @@ mft_files AS (
              AND attr_non_resident
             THEN 1 ELSE 0
         END) AS ads_any_nonresident,
-        MAX(attr_resident_data_hex) FILTER (
+        arg_max(attr_resident_data_hex, length(attr_resident_data_hex)) FILTER (
             WHERE attr_type_code = 128
               AND attr_name IS NOT NULL
               AND attr_name <> ''
@@ -80,7 +124,8 @@ mft_files AS (
             WHERE attr_type_code = 128
               AND COALESCE(attr_name, '') = ''
         ) AS main_data_size,
-        BOOL_OR(attr_type_code = 224) AS has_extended_attribute,
+        MAX(CASE WHEN attr_type_code = 224 THEN 1 ELSE 0 END)
+            AS has_extended_attribute,
         MAX(attr_size) FILTER (WHERE attr_type_code = 224) AS ea_size
     FROM mft_enriched
     GROUP BY analysis_id, entry_number, sequence_number
@@ -90,6 +135,13 @@ usn_files AS (
         analysis_id,
         entry_number,
         sequence_number,
+        (LIST(
+            file_name ORDER BY
+                usn DESC NULLS LAST,
+                timestamp DESC NULLS LAST,
+                source_row_number DESC
+        ) FILTER (WHERE NULLIF(file_name, '') IS NOT NULL))[1]
+            AS latest_filename,
         COUNT(*) AS observed_record_count,
         COUNT(*) FILTER (
             WHERE (COALESCE(reason, 0)::UBIGINT & 32768) <> 0
@@ -127,65 +179,127 @@ log_files AS (
 ),
 joined AS (
     SELECT
-        m.*,
-        COALESCE(u.basic_info_change_count, 0) AS usn_basic_info_change_count,
-        COALESCE(u.ea_change_count, 0) AS usn_ea_change_count,
-        COALESCE(u.named_data_event_count, 0) AS usn_named_data_event_count,
+        c.*,
+        COALESCE(
+            NULLIF(u.latest_filename, ''),
+            NULLIF(m.filename, ''),
+            'UNKNOWN_ENTRY_' || c.entry_number::VARCHAR
+                || '_SEQ_' || c.sequence_number::VARCHAR
+        ) AS filename,
+        NULLIF(u.latest_filename, '') IS NOT NULL
+            OR NULLIF(m.filename, '') IS NOT NULL AS filename_resolved,
+        m.is_directory,
+        m.attribute_count,
+        m.record_slack_size,
+        m.slack_hex,
+        m.si_flags,
+        m.si_fn_mismatch_count,
+        m.ads_count,
+        m.ads_total_size,
+        m.ads_any_nonresident,
+        m.resident_ads_hex,
+        m.main_data_size,
+        m.has_extended_attribute,
+        m.ea_size,
+        u.basic_info_change_count AS usn_basic_info_change_count,
+        u.ea_change_count AS usn_ea_change_count,
+        u.named_data_event_count AS usn_named_data_event_count,
         epoch(u.first_named_data_event) - epoch(u.first_file_create)
             AS usn_create_to_ads_delay,
-        u.observed_record_count IS NOT NULL AS usn_observed,
-        COALESCE(l.attribute_add_count, 0) AS log_attribute_add_count,
-        l.observed_record_count IS NOT NULL AS logfile_observed
-    FROM mft_files AS m
+        l.attribute_add_count AS log_attribute_add_count
+    FROM candidate_sources AS c
+    LEFT JOIN mft_files AS m USING (analysis_id, entry_number, sequence_number)
     LEFT JOIN usn_files AS u USING (analysis_id, entry_number, sequence_number)
     LEFT JOIN log_files AS l USING (analysis_id, entry_number, sequence_number)
+),
+raw_features AS (
+    SELECT
+        *,
+        ads_any_nonresident::FLOAT AS hiding_ads_any_nonresident,
+        ntfs_af_hex_entropy(resident_ads_hex)::FLOAT
+            AS hiding_ads_content_entropy,
+        ads_count::FLOAT AS hiding_ads_count,
+        CASE
+            WHEN is_directory IS NULL THEN NULL
+            WHEN is_directory = 1 AND COALESCE(ads_count, 0) > 0 THEN 1.0
+            ELSE 0.0
+        END::FLOAT AS hiding_ads_on_directory,
+        CASE
+            WHEN main_data_size > 0 AND ads_total_size IS NOT NULL
+            THEN ads_total_size::DOUBLE / main_data_size
+        END::FLOAT AS hiding_ads_to_main_size_ratio,
+        ads_total_size::FLOAT AS hiding_ads_total_size,
+        CASE
+            WHEN si_flags IS NULL THEN NULL
+            ELSE CAST((si_flags::UBIGINT & 2) <> 0 AS INTEGER)
+        END::FLOAT AS hiding_attr_hidden,
+        CASE
+            WHEN si_flags IS NULL THEN NULL
+            ELSE CAST(
+                (si_flags::UBIGINT & 2) <> 0
+                AND (si_flags::UBIGINT & 4) <> 0
+                AS INTEGER
+            )
+        END::FLOAT AS hiding_attr_hidden_and_system,
+        si_fn_mismatch_count::FLOAT AS hiding_attr_si_fn_mismatch_count,
+        CASE
+            WHEN si_flags IS NULL THEN NULL
+            ELSE CAST((si_flags::UBIGINT & 4) <> 0 AS INTEGER)
+        END::FLOAT AS hiding_attr_system,
+        attribute_count::FLOAT AS hiding_attribute_count,
+        ea_size::FLOAT AS hiding_ea_size,
+        has_extended_attribute::FLOAT AS hiding_has_extended_attribute,
+        log_attribute_add_count::FLOAT AS hiding_log_attribute_add_count,
+        CASE WHEN filename_resolved
+            THEN ntfs_af_filename_bidi_control_count(filename)
+        END::FLOAT AS hiding_filename_bidi_control_count,
+        CASE WHEN filename_resolved
+            THEN ntfs_af_filename_zero_width_count(filename)
+        END::FLOAT AS hiding_filename_zero_width_count,
+        CASE WHEN filename_resolved THEN CAST(regexp_matches(
+            filename,
+            '(?i)^[^.]+[.](pdf|doc|docx|xls|xlsx|ppt|pptx|txt|rtf|jpg|jpeg|png|gif|zip|rar|7z)[.](exe|scr|com|bat|cmd|ps1|vbs|js|jse|msi|dll|lnk)$'
+        ) AS INTEGER) END::FLOAT AS hiding_filename_double_extension,
+        record_slack_size::FLOAT AS hiding_mft_record_slack_size,
+        ntfs_af_hex_entropy(slack_hex)::FLOAT AS hiding_mft_slack_byte_entropy,
+        ntfs_af_hex_prefix_nonzero_run(slack_hex)::FLOAT
+            AS hiding_mft_slack_prefix_nonzero_run,
+        ntfs_af_hex_prefix_printable_run(slack_hex)::FLOAT
+            AS hiding_mft_slack_prefix_printable_run,
+        ntfs_af_hex_printable_ratio(slack_hex)::FLOAT
+            AS hiding_mft_slack_printable_ratio,
+        ntfs_af_hex_nonzero_ratio(slack_hex)::FLOAT
+            AS hiding_mft_slack_nonzero_ratio,
+        ntfs_af_hex_nonzero_run_max(slack_hex)::FLOAT
+            AS hiding_mft_slack_nonzero_run_max,
+        usn_basic_info_change_count::FLOAT
+            AS hiding_usn_basic_info_change_count,
+        usn_create_to_ads_delay::FLOAT AS hiding_usn_create_to_ads_delay,
+        usn_ea_change_count::FLOAT AS hiding_usn_ea_change_count,
+        usn_named_data_event_count::FLOAT AS hiding_usn_named_data_event_count
+    FROM joined
 ),
 base_features AS (
     SELECT
         *,
-        ads_any_nonresident AS hiding_ads_any_nonresident,
-        ntfs_af_hex_entropy(resident_ads_hex) AS hiding_ads_content_entropy,
-        ads_count AS hiding_ads_count,
-        CAST(is_directory AND ads_count > 0 AS INTEGER) AS hiding_ads_on_directory,
         CASE
-            WHEN main_data_size > 0
-            THEN ads_total_size::DOUBLE / main_data_size
-        END AS hiding_ads_to_main_size_ratio,
-        ads_total_size AS hiding_ads_total_size,
-        CASE WHEN (si_flags::UBIGINT & 2) <> 0 THEN 1 ELSE 0 END
-            AS hiding_attr_hidden,
+            WHEN ads_count IS NULL THEN NULL
+            WHEN ads_count > 0
+             AND COALESCE(usn_named_data_event_count, 0) = 0 THEN 1.0
+            ELSE 0.0
+        END::FLOAT AS hiding_cross_ads_usn_consistency,
+        (
+            CAST(observed_in_mft AS INTEGER)
+            + CAST(observed_in_usn AS INTEGER)
+            + CAST(observed_in_logfile AS INTEGER)
+        )::FLOAT AS hiding_cross_artifact_presence_count,
         CASE
-            WHEN ((si_flags::UBIGINT & 2) <> 0)
-             AND ((si_flags::UBIGINT & 4) <> 0)
-            THEN 1 ELSE 0
-        END
-            AS hiding_attr_hidden_and_system,
-        si_fn_mismatch_count AS hiding_attr_si_fn_mismatch_count,
-        CASE WHEN (si_flags::UBIGINT & 4) <> 0 THEN 1 ELSE 0 END
-            AS hiding_attr_system,
-        attribute_count AS hiding_attribute_count,
-        CAST(ads_count > 0 AND usn_named_data_event_count = 0 AS INTEGER)
-            AS hiding_cross_ads_usn_consistency,
-        1 + CAST(usn_observed AS INTEGER) + CAST(logfile_observed AS INTEGER)
-            AS hiding_cross_artifact_presence_count,
-        CASE
-            WHEN ((si_flags::UBIGINT & 2) <> 0)
-             AND usn_basic_info_change_count = 0
-            THEN 1 ELSE 0
-        END
-            AS hiding_cross_attr_usn_consistency,
-        ea_size AS hiding_ea_size,
-        CAST(has_extended_attribute AS INTEGER) AS hiding_has_extended_attribute,
-        log_attribute_add_count AS hiding_log_attribute_add_count,
-        record_slack_size AS hiding_mft_record_slack_size,
-        ntfs_af_hex_entropy(slack_hex) AS hiding_mft_slack_byte_entropy,
-        ntfs_af_hex_nonzero_ratio(slack_hex) AS hiding_mft_slack_nonzero_ratio,
-        ntfs_af_hex_nonzero_run_max(slack_hex) AS hiding_mft_slack_nonzero_run_max,
-        usn_basic_info_change_count AS hiding_usn_basic_info_change_count,
-        usn_create_to_ads_delay AS hiding_usn_create_to_ads_delay,
-        usn_ea_change_count AS hiding_usn_ea_change_count,
-        usn_named_data_event_count AS hiding_usn_named_data_event_count
-    FROM joined
+            WHEN hiding_attr_hidden IS NULL THEN NULL
+            WHEN hiding_attr_hidden = 1
+             AND COALESCE(usn_basic_info_change_count, 0) = 0 THEN 1.0
+            ELSE 0.0
+        END::FLOAT AS hiding_cross_attr_usn_consistency
+    FROM raw_features
 )
 SELECT
     analysis_id,
@@ -209,8 +323,14 @@ SELECT
     hiding_ea_size,
     hiding_has_extended_attribute,
     hiding_log_attribute_add_count,
+    hiding_filename_bidi_control_count,
+    hiding_filename_zero_width_count,
+    hiding_filename_double_extension,
     hiding_mft_record_slack_size,
     hiding_mft_slack_byte_entropy,
+    hiding_mft_slack_prefix_nonzero_run,
+    hiding_mft_slack_prefix_printable_run,
+    hiding_mft_slack_printable_ratio,
     hiding_mft_slack_nonzero_ratio,
     hiding_mft_slack_nonzero_run_max,
     hiding_usn_basic_info_change_count,
@@ -232,6 +352,50 @@ mft_rows AS (
       AND entry_number IS NOT NULL
       AND sequence_number IS NOT NULL
       AND (run_run_index = 0 OR run_run_index IS NULL)
+),
+mft_candidate_keys AS (
+    SELECT DISTINCT analysis_id, entry_number, sequence_number FROM mft_rows
+),
+usn_candidate_keys AS (
+    SELECT DISTINCT analysis_id, entry_number, sequence_number
+    FROM parsed.usn
+    WHERE analysis_id = (SELECT analysis_id FROM requested_analysis)
+      AND entry_number IS NOT NULL
+      AND sequence_number IS NOT NULL
+),
+log_candidate_keys AS (
+    SELECT DISTINCT
+        analysis_id,
+        target_entry AS entry_number,
+        target_sequence AS sequence_number
+    FROM parsed.logfile
+    WHERE analysis_id = (SELECT analysis_id FROM requested_analysis)
+      AND target_entry IS NOT NULL
+      AND target_sequence IS NOT NULL
+),
+candidate_keys AS (
+    SELECT * FROM mft_candidate_keys
+    UNION
+    SELECT * FROM usn_candidate_keys
+    UNION
+    SELECT * FROM log_candidate_keys
+),
+candidate_sources AS (
+    SELECT
+        c.*,
+        m.entry_number IS NOT NULL AS observed_in_mft,
+        u.entry_number IS NOT NULL AS observed_in_usn,
+        l.entry_number IS NOT NULL AS observed_in_logfile
+    FROM candidate_keys AS c
+    LEFT JOIN mft_candidate_keys AS m USING (
+        analysis_id, entry_number, sequence_number
+    )
+    LEFT JOIN usn_candidate_keys AS u USING (
+        analysis_id, entry_number, sequence_number
+    )
+    LEFT JOIN log_candidate_keys AS l USING (
+        analysis_id, entry_number, sequence_number
+    )
 ),
 mft_si AS (
     SELECT
@@ -263,11 +427,12 @@ mft_fn_distinct AS (
         fn_name,
         fn_created,
         fn_modified,
-        fn_mft_modified
+        fn_mft_modified,
+        fn_accessed
     FROM mft_rows
     WHERE fn_name IS NOT NULL
 ),
-mft_time_features AS (
+mft_time_raw AS (
     SELECT
         s.analysis_id,
         s.entry_number,
@@ -278,17 +443,24 @@ mft_time_features AS (
         s.si_mft_modified,
         s.si_accessed,
         MAX(ABS(epoch_ns(s.si_created) - epoch_ns(f.fn_created)))::DOUBLE
-            AS mft_si_fn_created_abs_ns,
-        MAX(epoch_ns(f.fn_created) - epoch_ns(s.si_created))::DOUBLE
-            AS mft_si_fn_created_delta_ns,
+            AS mft_created_abs_ns,
         MAX(ABS(epoch_ns(s.si_modified) - epoch_ns(f.fn_modified)))::DOUBLE
-            AS mft_si_fn_modified_abs_ns,
-        MAX(epoch_ns(f.fn_modified) - epoch_ns(s.si_modified))::DOUBLE
-            AS mft_si_fn_modified_delta_ns,
-        MAX(ABS(epoch_ns(s.si_mft_modified) - epoch_ns(f.fn_mft_modified)))::DOUBLE
-            AS mft_si_fn_entry_modified_abs_ns,
-        MAX(epoch_ns(f.fn_mft_modified) - epoch_ns(s.si_mft_modified))::DOUBLE
-            AS mft_si_fn_entry_modified_delta_ns
+            AS mft_modified_abs_ns,
+        MAX(ABS(epoch_ns(s.si_accessed) - epoch_ns(f.fn_accessed)))::DOUBLE
+            AS mft_accessed_abs_ns,
+        MEDIAN(
+            (epoch_ns(s.si_created) - epoch_ns(f.fn_created)) / 1000000000.0
+        ) AS created_fn_median_seconds,
+        MEDIAN(
+            (epoch_ns(s.si_modified) - epoch_ns(f.fn_modified)) / 1000000000.0
+        ) AS modified_fn_median_seconds,
+        MEDIAN(
+            (epoch_ns(s.si_mft_modified) - epoch_ns(f.fn_mft_modified))
+                / 1000000000.0
+        ) AS entry_modified_fn_median_seconds,
+        MEDIAN(
+            (epoch_ns(s.si_accessed) - epoch_ns(f.fn_accessed)) / 1000000000.0
+        ) AS accessed_fn_median_seconds
     FROM mft_si AS s
     LEFT JOIN mft_fn_distinct AS f USING (
         analysis_id, entry_number, sequence_number
@@ -303,15 +475,62 @@ mft_time_features AS (
         s.si_mft_modified,
         s.si_accessed
 ),
+mft_features AS (
+    SELECT
+        *,
+        SIGN(created_fn_median_seconds)
+            * LN(1 + ABS(created_fn_median_seconds))
+            AS created_fn_median_signed_log,
+        SIGN(modified_fn_median_seconds)
+            * LN(1 + ABS(modified_fn_median_seconds))
+            AS modified_fn_median_signed_log,
+        SIGN(entry_modified_fn_median_seconds)
+            * LN(1 + ABS(entry_modified_fn_median_seconds))
+            AS entry_modified_fn_median_signed_log,
+        SIGN(accessed_fn_median_seconds)
+            * LN(1 + ABS(accessed_fn_median_seconds))
+            AS accessed_fn_median_signed_log
+    FROM mft_time_raw
+),
 usn_files AS (
     SELECT
         analysis_id,
         entry_number,
         sequence_number,
+        (LIST(
+            file_name ORDER BY
+                usn DESC NULLS LAST,
+                timestamp DESC NULLS LAST,
+                source_row_number DESC
+        ) FILTER (WHERE NULLIF(file_name, '') IS NOT NULL))[1]
+            AS latest_filename,
+        COUNT(*) AS observed_record_count,
         MAX(timestamp) FILTER (
             WHERE (COALESCE(reason, 0)::UBIGINT & 32768) <> 0
                OR contains(COALESCE(reason_names, ''), 'BasicInfoChange')
-        ) AS last_basic_info_timestamp
+        ) AS last_basic_info_timestamp,
+        MIN(timestamp) FILTER (
+            WHERE (COALESCE(reason, 0)::UBIGINT & 256) <> 0
+        ) AS first_create_timestamp,
+        COUNT(*) FILTER (
+            WHERE (COALESCE(reason, 0)::UBIGINT & 256) <> 0
+        ) AS create_count,
+        COUNT(*) FILTER (
+            WHERE (COALESCE(reason, 0)::UBIGINT & 32768) <> 0
+        ) AS basic_info_count,
+        COUNT(*) FILTER (
+            WHERE (COALESCE(reason, 0)::UBIGINT & 2147483648) <> 0
+        ) AS close_count,
+        COUNT(*) FILTER (
+            WHERE (COALESCE(reason, 0)::UBIGINT & 32768) <> 0
+              AND (COALESCE(reason, 0)::UBIGINT & 2147483648) <> 0
+        ) AS basic_close_same_record_count,
+        MIN(usn) FILTER (
+            WHERE (COALESCE(reason, 0)::UBIGINT & 32768) <> 0
+        ) AS first_basic_usn,
+        MAX(usn) FILTER (
+            WHERE (COALESCE(reason, 0)::UBIGINT & 2147483648) <> 0
+        ) AS last_close_usn
     FROM parsed.usn
     WHERE analysis_id = (SELECT analysis_id FROM requested_analysis)
       AND entry_number IS NOT NULL
@@ -324,78 +543,140 @@ log_si_payloads AS (
         target_entry AS entry_number,
         target_sequence AS sequence_number,
         record_byte_offset,
-        ntfs_af_filetime_ticks(redo_data_hex, 0) AS redo_created,
-        ntfs_af_filetime_ticks(redo_data_hex, 1) AS redo_modified,
-        ntfs_af_filetime_ticks(redo_data_hex, 2) AS redo_mft_modified,
-        ntfs_af_filetime_ticks(redo_data_hex, 3) AS redo_accessed,
-        ntfs_af_filetime_ticks(undo_data_hex, 0) AS undo_created,
-        ntfs_af_filetime_ticks(undo_data_hex, 1) AS undo_modified,
-        ntfs_af_filetime_ticks(undo_data_hex, 2) AS undo_mft_modified,
-        ntfs_af_filetime_ticks(undo_data_hex, 3) AS undo_accessed
+        ntfs_af_filetime_unix_ns(redo_data_hex, 0) AS redo_created_ns,
+        ntfs_af_filetime_unix_ns(redo_data_hex, 1) AS redo_modified_ns,
+        ntfs_af_filetime_unix_ns(redo_data_hex, 2) AS redo_mft_modified_ns,
+        ntfs_af_filetime_unix_ns(redo_data_hex, 3) AS redo_accessed_ns,
+        ntfs_af_filetime_unix_ns(undo_data_hex, 0) AS undo_created_ns,
+        ntfs_af_filetime_unix_ns(undo_data_hex, 1) AS undo_modified_ns,
+        ntfs_af_filetime_unix_ns(undo_data_hex, 2) AS undo_mft_modified_ns,
+        ntfs_af_filetime_unix_ns(undo_data_hex, 3) AS undo_accessed_ns
     FROM parsed.logfile
     WHERE analysis_id = (SELECT analysis_id FROM requested_analysis)
       AND target_entry IS NOT NULL
       AND target_sequence IS NOT NULL
-      AND redo_op = 7
-      AND redo_length = 72
-      AND undo_length = 72
+      AND redo_op_name = 'UpdateResidentValue'
+      AND length(redo_data_hex) = 144
+      AND length(undo_data_hex) = 144
 ),
 log_si_candidates AS (
     SELECT
         *,
-        redo_created - undo_created AS created_delta,
-        redo_modified - undo_modified AS modified_delta,
-        redo_mft_modified - undo_mft_modified AS mft_modified_delta,
-        redo_accessed - undo_accessed AS accessed_delta
+        redo_created_ns - undo_created_ns AS created_delta_ns,
+        redo_modified_ns - undo_modified_ns AS modified_delta_ns,
+        redo_mft_modified_ns - undo_mft_modified_ns AS mft_modified_delta_ns,
+        redo_accessed_ns - undo_accessed_ns AS accessed_delta_ns
     FROM log_si_payloads
-    WHERE redo_created IS NOT NULL
-      AND redo_modified IS NOT NULL
-      AND redo_mft_modified IS NOT NULL
-      AND redo_accessed IS NOT NULL
-      AND undo_created IS NOT NULL
-      AND undo_modified IS NOT NULL
-      AND undo_mft_modified IS NOT NULL
-      AND undo_accessed IS NOT NULL
+    WHERE redo_created_ns IS NOT NULL
+      AND redo_modified_ns IS NOT NULL
+      AND redo_mft_modified_ns IS NOT NULL
+      AND redo_accessed_ns IS NOT NULL
+      AND undo_created_ns IS NOT NULL
+      AND undo_modified_ns IS NOT NULL
+      AND undo_mft_modified_ns IS NOT NULL
+      AND undo_accessed_ns IS NOT NULL
 ),
 log_files AS (
     SELECT
-        analysis_id,
-        entry_number,
-        sequence_number,
-        COUNT(DISTINCT record_byte_offset)::DOUBLE AS log_si_candidate_count,
-        MAX(GREATEST(
-            created_delta,
-            modified_delta,
-            mft_modified_delta,
-            accessed_delta,
-            0
-        ))::DOUBLE * 100 AS log_si_max_forward_ns,
-        MAX(GREATEST(
-            -created_delta,
-            -modified_delta,
-            -mft_modified_delta,
-            -accessed_delta,
-            0
-        ))::DOUBLE * 100 AS log_si_max_backward_ns,
+        c.analysis_id,
+        c.entry_number,
+        c.sequence_number,
+        COUNT(DISTINCT c.record_byte_offset) AS candidate_count,
         (
-            MAX(CAST(created_delta > 0 AS INTEGER))
-            + MAX(CAST(modified_delta > 0 AS INTEGER))
-            + MAX(CAST(mft_modified_delta > 0 AS INTEGER))
-            + MAX(CAST(accessed_delta > 0 AS INTEGER))
-        )::DOUBLE AS log_si_forward_field_count,
+            MAX(CAST(c.created_delta_ns > 0 AS INTEGER))
+            + MAX(CAST(c.modified_delta_ns > 0 AS INTEGER))
+            + MAX(CAST(c.mft_modified_delta_ns > 0 AS INTEGER))
+            + MAX(CAST(c.accessed_delta_ns > 0 AS INTEGER))
+        ) AS forward_field_count,
         (
-            MAX(CAST(created_delta < 0 AS INTEGER))
-            + MAX(CAST(modified_delta < 0 AS INTEGER))
-            + MAX(CAST(mft_modified_delta < 0 AS INTEGER))
-            + MAX(CAST(accessed_delta < 0 AS INTEGER))
-        )::DOUBLE AS log_si_backward_field_count
-    FROM log_si_candidates
-    GROUP BY analysis_id, entry_number, sequence_number
+            MAX(CAST(c.created_delta_ns < 0 AS INTEGER))
+            + MAX(CAST(c.modified_delta_ns < 0 AS INTEGER))
+            + MAX(CAST(c.mft_modified_delta_ns < 0 AS INTEGER))
+            + MAX(CAST(c.accessed_delta_ns < 0 AS INTEGER))
+        ) AS backward_field_count,
+        (
+            MAX(CAST(c.created_delta_ns <> 0 AS INTEGER))
+            + MAX(CAST(c.modified_delta_ns <> 0 AS INTEGER))
+            + MAX(CAST(c.accessed_delta_ns <> 0 AS INTEGER))
+        ) AS mac_changed_field_count,
+        (
+            MAX(CAST(c.created_delta_ns < 0 AS INTEGER))
+            + MAX(CAST(c.modified_delta_ns < 0 AS INTEGER))
+            + MAX(CAST(c.accessed_delta_ns < 0 AS INTEGER))
+        ) AS mac_backward_field_count,
+        MAX(ABS(c.created_delta_ns)) AS created_max_abs_ns,
+        MAX(ABS(c.modified_delta_ns)) AS modified_max_abs_ns,
+        MAX(ABS(c.accessed_delta_ns)) AS accessed_max_abs_ns,
+        COUNT(DISTINCT c.record_byte_offset) FILTER (
+            WHERE c.created_delta_ns <> 0
+        ) AS created_changed_count,
+        COUNT(DISTINCT c.record_byte_offset) FILTER (
+            WHERE c.modified_delta_ns <> 0
+        ) AS modified_changed_count,
+        COUNT(DISTINCT c.record_byte_offset) FILTER (
+            WHERE c.mft_modified_delta_ns <> 0
+        ) AS entry_modified_changed_count,
+        COUNT(DISTINCT c.record_byte_offset) FILTER (
+            WHERE c.accessed_delta_ns <> 0
+        ) AS accessed_changed_count,
+        COUNT(DISTINCT c.record_byte_offset) FILTER (
+            WHERE c.created_delta_ns <> 0
+              AND ABS(c.redo_created_ns - epoch_ns(m.si_created)) <= 1000
+        ) AS created_after_matches_mft_count,
+        COUNT(DISTINCT c.record_byte_offset) FILTER (
+            WHERE c.modified_delta_ns <> 0
+              AND ABS(c.redo_modified_ns - epoch_ns(m.si_modified)) <= 1000
+        ) AS modified_after_matches_mft_count,
+        COUNT(DISTINCT c.record_byte_offset) FILTER (
+            WHERE c.mft_modified_delta_ns <> 0
+              AND ABS(c.redo_mft_modified_ns - epoch_ns(m.si_mft_modified)) <= 1000
+        ) AS entry_modified_after_matches_mft_count,
+        COUNT(DISTINCT c.record_byte_offset) FILTER (
+            WHERE c.accessed_delta_ns <> 0
+              AND ABS(c.redo_accessed_ns - epoch_ns(m.si_accessed)) <= 1000
+        ) AS accessed_after_matches_mft_count,
+        arg_max(
+            SIGN(c.created_delta_ns)
+                * LN(1 + ABS(c.created_delta_ns) / 1000000000.0),
+            ABS(SIGN(c.created_delta_ns)
+                * LN(1 + ABS(c.created_delta_ns) / 1000000000.0))
+        ) FILTER (
+            WHERE c.created_delta_ns <> 0
+              AND ABS(c.redo_created_ns - epoch_ns(m.si_created)) <= 1000
+        ) AS created_matched_signed_log
+    FROM log_si_candidates AS c
+    LEFT JOIN mft_si AS m USING (analysis_id, entry_number, sequence_number)
+    GROUP BY c.analysis_id, c.entry_number, c.sequence_number
 ),
 joined AS (
     SELECT
-        m.*,
+        c.*,
+        COALESCE(
+            NULLIF(u.latest_filename, ''),
+            NULLIF(m.filename, ''),
+            'UNKNOWN_ENTRY_' || c.entry_number::VARCHAR
+                || '_SEQ_' || c.sequence_number::VARCHAR
+        ) AS filename,
+        m.si_created,
+        m.si_modified,
+        m.si_mft_modified,
+        m.si_accessed,
+        m.mft_created_abs_ns,
+        m.mft_modified_abs_ns,
+        m.mft_accessed_abs_ns,
+        m.created_fn_median_signed_log,
+        m.modified_fn_median_signed_log,
+        m.entry_modified_fn_median_signed_log,
+        m.accessed_fn_median_signed_log,
+        u.observed_record_count AS usn_record_count,
         u.last_basic_info_timestamp,
+        u.first_create_timestamp,
+        u.create_count,
+        u.basic_info_count,
+        u.close_count,
+        u.basic_close_same_record_count,
+        u.first_basic_usn,
+        u.last_close_usn,
         epoch_ns(u.last_basic_info_timestamp) - epoch_ns(m.si_created)
             AS usn_created_gap,
         epoch_ns(u.last_basic_info_timestamp) - epoch_ns(m.si_modified)
@@ -404,54 +685,230 @@ joined AS (
             AS usn_mft_modified_gap,
         epoch_ns(u.last_basic_info_timestamp) - epoch_ns(m.si_accessed)
             AS usn_accessed_gap,
-        l.log_si_candidate_count,
-        l.log_si_max_forward_ns,
-        l.log_si_max_backward_ns,
-        l.log_si_forward_field_count,
-        l.log_si_backward_field_count
-    FROM mft_time_features AS m
+        l.candidate_count,
+        l.forward_field_count,
+        l.backward_field_count,
+        l.mac_changed_field_count,
+        l.mac_backward_field_count,
+        l.created_max_abs_ns,
+        l.modified_max_abs_ns,
+        l.accessed_max_abs_ns,
+        l.created_changed_count,
+        l.modified_changed_count,
+        l.entry_modified_changed_count,
+        l.accessed_changed_count,
+        l.created_after_matches_mft_count,
+        l.modified_after_matches_mft_count,
+        l.entry_modified_after_matches_mft_count,
+        l.accessed_after_matches_mft_count,
+        l.created_matched_signed_log
+    FROM candidate_sources AS c
+    LEFT JOIN mft_features AS m USING (analysis_id, entry_number, sequence_number)
     LEFT JOIN usn_files AS u USING (analysis_id, entry_number, sequence_number)
     LEFT JOIN log_files AS l USING (analysis_id, entry_number, sequence_number)
+),
+row_features AS (
+    SELECT
+        *,
+        (
+            COALESCE(CAST(usn_created_gap < 0 AS INTEGER), 0)
+            + COALESCE(CAST(usn_modified_gap < 0 AS INTEGER), 0)
+            + COALESCE(CAST(usn_mft_modified_gap < 0 AS INTEGER), 0)
+            + COALESCE(CAST(usn_accessed_gap < 0 AS INTEGER), 0)
+        )::FLOAT AS usn_si_future_count,
+        (
+            COALESCE(CAST(usn_created_gap > 0 AS INTEGER), 0)
+            + COALESCE(CAST(usn_modified_gap > 0 AS INTEGER), 0)
+            + COALESCE(CAST(usn_mft_modified_gap > 0 AS INTEGER), 0)
+            + COALESCE(CAST(usn_accessed_gap > 0 AS INTEGER), 0)
+        )::FLOAT AS usn_si_past_count,
+        COALESCE(candidate_count, 0)::FLOAT AS log_si_candidate_count,
+        COALESCE(forward_field_count, 0)::FLOAT
+            AS log_si_forward_field_count,
+        COALESCE(backward_field_count, 0)::FLOAT
+            AS log_si_backward_field_count,
+        COALESCE(mac_changed_field_count, 0)::FLOAT
+            AS log_si_mac_changed_field_count,
+        COALESCE(mac_backward_field_count, 0)::FLOAT
+            AS log_si_mac_backward_field_count,
+        (
+            CAST(
+                COALESCE(mft_created_abs_ns, 0) > 0
+                AND COALESCE(created_max_abs_ns, 0) > 0 AS INTEGER
+            )
+            + CAST(
+                COALESCE(mft_modified_abs_ns, 0) > 0
+                AND COALESCE(modified_max_abs_ns, 0) > 0 AS INTEGER
+            )
+            + CAST(
+                COALESCE(mft_accessed_abs_ns, 0) > 0
+                AND COALESCE(accessed_max_abs_ns, 0) > 0 AS INTEGER
+            )
+        )::FLOAT AS cross_mft_log_mac_support_count,
+        CAST(
+            COALESCE(usn_record_count, 0) > 0
+            AND COALESCE(candidate_count, 0) > 0 AS INTEGER
+        )::FLOAT AS cross_usn_log_basic_info_both,
+        CASE WHEN mft_created_abs_ns IS NOT NULL
+            THEN LN(1 + mft_created_abs_ns / 1000000000.0)
+        END::FLOAT AS ts_mft_created_abs_log_seconds,
+        CASE WHEN usn_created_gap IS NOT NULL
+            THEN LN(1 + ABS(usn_created_gap) / 1000000000.0)
+        END::FLOAT AS ts_usn_created_abs_log_seconds,
+        CASE WHEN usn_modified_gap IS NOT NULL
+            THEN LN(1 + ABS(usn_modified_gap) / 1000000000.0)
+        END::FLOAT AS ts_usn_modified_abs_log_seconds,
+        CASE WHEN usn_mft_modified_gap IS NOT NULL
+            THEN LN(1 + ABS(usn_mft_modified_gap) / 1000000000.0)
+        END::FLOAT AS ts_usn_entry_modified_abs_log_seconds,
+        CAST(observed_in_mft AS INTEGER)::FLOAT AS raw_mft_available,
+        CAST(observed_in_usn AS INTEGER)::FLOAT AS raw_usn_available,
+        CAST(observed_in_logfile AS INTEGER)::FLOAT AS raw_log_si_available,
+        COALESCE(create_count, 0)::FLOAT AS usn_create_count,
+        COALESCE(basic_info_count, 0)::FLOAT AS usn_basic_info_count,
+        COALESCE(close_count, 0)::FLOAT AS usn_close_count,
+        COALESCE(basic_close_same_record_count, 0)::FLOAT
+            AS usn_basic_close_same_record_count,
+        CAST(COALESCE(
+            epoch_ns(si_created) - epoch_ns(first_create_timestamp) <= -5000000000,
+            FALSE
+        ) AS INTEGER)::FLOAT AS si_created_before_usn_create_5s,
+        CAST(COALESCE(
+            epoch_ns(si_created) - epoch_ns(first_create_timestamp)
+                <= -2592000000000000,
+            FALSE
+        ) AS INTEGER)::FLOAT AS si_created_before_usn_create_30d,
+        CASE
+            WHEN si_created IS NULL OR si_modified IS NULL
+              OR si_mft_modified IS NULL OR si_accessed IS NULL THEN NULL
+            ELSE CAST(
+                si_created = LEAST(
+                    si_created, si_modified, si_mft_modified, si_accessed
+                ) AS INTEGER
+            )
+        END::FLOAT AS si_created_is_oldest,
+        CASE
+            WHEN si_created IS NULL OR si_modified IS NULL
+              OR si_mft_modified IS NULL OR si_accessed IS NULL THEN NULL
+            ELSE CAST(
+                si_created = GREATEST(
+                    si_created, si_modified, si_mft_modified, si_accessed
+                ) AS INTEGER
+            )
+        END::FLOAT AS si_created_is_newest,
+        CASE
+            WHEN si_created IS NULL OR si_modified IS NULL
+              OR si_mft_modified IS NULL OR si_accessed IS NULL THEN NULL
+            ELSE list_unique([
+                si_created, si_modified, si_mft_modified, si_accessed
+            ])
+        END::FLOAT AS si_timestamp_unique_count,
+        CAST(
+            COALESCE(created_after_matches_mft_count, 0) > 0
+            AND first_basic_usn IS NOT NULL
+            AND last_close_usn >= first_basic_usn AS INTEGER
+        )::FLOAT AS cross_log_current_match_usn_basic_close,
+        created_fn_median_signed_log::FLOAT
+            AS mft_created_fn_median_signed_log_seconds,
+        COALESCE(created_changed_count, 0)::FLOAT AS log_created_changed_count,
+        COALESCE(created_after_matches_mft_count, 0)::FLOAT
+            AS log_created_after_matches_mft_count,
+        created_matched_signed_log::FLOAT
+            AS log_created_matched_signed_log_seconds,
+        modified_fn_median_signed_log::FLOAT
+            AS mft_modified_fn_median_signed_log_seconds,
+        COALESCE(modified_changed_count, 0)::FLOAT
+            AS log_modified_changed_count,
+        COALESCE(modified_after_matches_mft_count, 0)::FLOAT
+            AS log_modified_after_matches_mft_count,
+        entry_modified_fn_median_signed_log::FLOAT
+            AS mft_entry_modified_fn_median_signed_log_seconds,
+        COALESCE(entry_modified_changed_count, 0)::FLOAT
+            AS log_entry_modified_changed_count,
+        COALESCE(entry_modified_after_matches_mft_count, 0)::FLOAT
+            AS log_entry_modified_after_matches_mft_count,
+        accessed_fn_median_signed_log::FLOAT
+            AS mft_accessed_fn_median_signed_log_seconds,
+        COALESCE(accessed_changed_count, 0)::FLOAT
+            AS log_accessed_changed_count,
+        COALESCE(accessed_after_matches_mft_count, 0)::FLOAT
+            AS log_accessed_after_matches_mft_count,
+        CASE WHEN si_created IS NOT NULL
+               AND last_basic_info_timestamp IS NOT NULL
+            THEN SIGN(
+                epoch_ns(si_created) - epoch_ns(last_basic_info_timestamp)
+            ) * LN(1 + ABS(
+                epoch_ns(si_created) - epoch_ns(last_basic_info_timestamp)
+            ) / 1000000000.0)
+        END AS created_minus_usn_basic_signed_log
+    FROM joined
+),
+case_centered AS (
+    SELECT
+        *,
+        MEDIAN(created_minus_usn_basic_signed_log) OVER (
+            PARTITION BY analysis_id
+        ) AS case_median
+    FROM row_features
+),
+case_scaled AS (
+    SELECT
+        *,
+        MEDIAN(ABS(created_minus_usn_basic_signed_log - case_median)) OVER (
+            PARTITION BY analysis_id
+        ) AS case_mad
+    FROM case_centered
 )
 SELECT
     analysis_id,
     entry_number,
     sequence_number,
     filename,
-    mft_si_fn_created_abs_ns,
-    mft_si_fn_created_delta_ns,
-    mft_si_fn_modified_abs_ns,
-    mft_si_fn_modified_delta_ns,
-    mft_si_fn_entry_modified_abs_ns,
-    mft_si_fn_entry_modified_delta_ns,
-    usn_created_gap::DOUBLE AS usn_basic_created_delta_ns,
-    ABS(usn_created_gap)::DOUBLE AS usn_basic_created_abs_ns,
-    usn_modified_gap::DOUBLE AS usn_basic_modified_delta_ns,
-    ABS(usn_modified_gap)::DOUBLE AS usn_basic_modified_abs_ns,
-    usn_mft_modified_gap::DOUBLE AS usn_basic_entry_modified_delta_ns,
-    ABS(usn_mft_modified_gap)::DOUBLE AS usn_basic_entry_modified_abs_ns,
-    (
-        COALESCE(CAST(usn_created_gap < 0 AS INTEGER), 0)
-        + COALESCE(CAST(usn_modified_gap < 0 AS INTEGER), 0)
-        + COALESCE(CAST(usn_mft_modified_gap < 0 AS INTEGER), 0)
-        + COALESCE(CAST(usn_accessed_gap < 0 AS INTEGER), 0)
-    )::DOUBLE AS usn_si_future_count,
-    (
-        COALESCE(CAST(usn_created_gap > 0 AS INTEGER), 0)
-        + COALESCE(CAST(usn_modified_gap > 0 AS INTEGER), 0)
-        + COALESCE(CAST(usn_mft_modified_gap > 0 AS INTEGER), 0)
-        + COALESCE(CAST(usn_accessed_gap > 0 AS INTEGER), 0)
-    )::DOUBLE AS usn_si_past_count,
-    COALESCE(log_si_candidate_count, 0)::DOUBLE AS log_si_candidate_count,
-    COALESCE(log_si_max_forward_ns, 0)::DOUBLE AS log_si_max_forward_ns,
-    COALESCE(log_si_max_backward_ns, 0)::DOUBLE AS log_si_max_backward_ns,
-    GREATEST(
-        COALESCE(log_si_max_forward_ns, 0),
-        COALESCE(log_si_max_backward_ns, 0)
-    )::DOUBLE AS log_si_max_abs_ns,
-    COALESCE(log_si_forward_field_count, 0)::DOUBLE AS log_si_forward_field_count,
-    COALESCE(log_si_backward_field_count, 0)::DOUBLE AS log_si_backward_field_count
-FROM joined
+    usn_si_future_count,
+    usn_si_past_count,
+    log_si_candidate_count,
+    log_si_forward_field_count,
+    log_si_backward_field_count,
+    log_si_mac_changed_field_count,
+    log_si_mac_backward_field_count,
+    cross_mft_log_mac_support_count,
+    cross_usn_log_basic_info_both,
+    ts_mft_created_abs_log_seconds,
+    ts_usn_created_abs_log_seconds,
+    ts_usn_modified_abs_log_seconds,
+    ts_usn_entry_modified_abs_log_seconds,
+    raw_mft_available,
+    raw_usn_available,
+    raw_log_si_available,
+    usn_create_count,
+    usn_basic_info_count,
+    usn_close_count,
+    usn_basic_close_same_record_count,
+    si_created_before_usn_create_5s,
+    si_created_before_usn_create_30d,
+    si_created_is_oldest,
+    si_created_is_newest,
+    si_timestamp_unique_count,
+    cross_log_current_match_usn_basic_close,
+    mft_created_fn_median_signed_log_seconds,
+    log_created_changed_count,
+    log_created_after_matches_mft_count,
+    log_created_matched_signed_log_seconds,
+    mft_modified_fn_median_signed_log_seconds,
+    log_modified_changed_count,
+    log_modified_after_matches_mft_count,
+    mft_entry_modified_fn_median_signed_log_seconds,
+    log_entry_modified_changed_count,
+    log_entry_modified_after_matches_mft_count,
+    mft_accessed_fn_median_signed_log_seconds,
+    log_accessed_changed_count,
+    log_accessed_after_matches_mft_count,
+    CASE WHEN created_minus_usn_basic_signed_log IS NOT NULL
+        THEN (
+            created_minus_usn_basic_signed_log - case_median
+        ) / (case_mad + 0.000001)
+    END::FLOAT AS mft_created_minus_usn_basic_signed_log_seconds__case_rz
+FROM case_scaled
 """
 
 
@@ -802,64 +1259,139 @@ SELECT
     entry_number,
     sequence_number,
     filename,
-    unnamed_data_present::INTEGER AS mft_unnamed_data_present,
-    data_resident::INTEGER AS mft_data_resident,
-    resident_zero_ratio AS mft_resident_zero_ratio,
-    resident_pattern_score AS mft_resident_nonzero_pattern_score,
-    resident_entropy AS mft_resident_entropy,
-    si_fn_created_delta_seconds AS mft_si_fn_created_max_abs_delta_seconds,
-    allocated_to_real_ratio AS mft_unnamed_data_allocated_to_real_ratio,
-    data_run_count AS mft_unnamed_data_run_count,
-    overwrite_count AS usn_data_overwrite_record_count,
-    delete_count AS usn_file_delete_record_count,
-    overwrite_close_count AS usn_overwrite_close_record_count,
-    rename_pair_count AS usn_rename_pair_count,
+    unnamed_data_present::FLOAT AS mft_unnamed_data_present,
+    data_resident::FLOAT AS mft_data_resident,
+    resident_zero_ratio::FLOAT AS mft_resident_zero_ratio,
+    resident_pattern_score::FLOAT AS mft_resident_nonzero_pattern_score,
+    resident_entropy::FLOAT AS mft_resident_entropy,
+    si_fn_created_delta_seconds::FLOAT
+        AS mft_si_fn_created_max_abs_delta_seconds,
+    allocated_to_real_ratio::FLOAT
+        AS mft_unnamed_data_allocated_to_real_ratio,
+    data_run_count::FLOAT AS mft_unnamed_data_run_count,
+    overwrite_count::FLOAT AS usn_data_overwrite_record_count,
+    delete_count::FLOAT AS usn_file_delete_record_count,
+    overwrite_close_count::FLOAT AS usn_overwrite_close_record_count,
+    rename_pair_count::FLOAT AS usn_rename_pair_count,
     CASE
         WHEN usn_target_count IS NULL THEN NULL
-        WHEN overwrite_count > 0 AND delete_count = 0 THEN 1 ELSE 0
-    END AS usn_overwrite_without_delete,
-    usn_target_count AS usn_target_record_count,
-    target_record_rate AS usn_target_record_rate_per_second,
-    named_data_count AS usn_named_data_reason_record_count,
-    resident_update_count AS logfile_target_resident_data_update_record_count,
-    deallocate_count AS logfile_target_base_frs_deallocate_count,
-    delete_attribute_count AS logfile_target_unnamed_data_delete_attribute_count,
-    resident_redo_zero_ratio AS logfile_resident_redo_zero_ratio,
-    resident_redo_pattern_score AS logfile_resident_redo_nonzero_pattern_score,
-    resident_zero_ratio * CAST(overwrite_count > 0 AS INTEGER)
-        AS cross_mft_usn_zero_overwrite_score,
-    resident_pattern_score * CAST(overwrite_count > 0 AS INTEGER)
-        AS cross_mft_usn_pattern_overwrite_score,
-    CAST(overwrite_count > 0 AND resident_update_count > 0 AS INTEGER)
-        AS cross_usn_log_resident_update_both,
-    CAST(delete_count > 0 AND deallocate_count > 0 AS INTEGER)
-        AS cross_usn_log_delete_both,
+        WHEN overwrite_count > 0 AND delete_count = 0 THEN 1.0 ELSE 0.0
+    END::FLOAT AS usn_overwrite_without_delete,
+    usn_target_count::FLOAT AS usn_target_record_count,
+    target_record_rate::FLOAT AS usn_target_record_rate_per_second,
+    named_data_count::FLOAT AS usn_named_data_reason_record_count,
+    resident_update_count::FLOAT
+        AS logfile_target_resident_data_update_record_count,
+    deallocate_count::FLOAT AS logfile_target_base_frs_deallocate_count,
+    delete_attribute_count::FLOAT
+        AS logfile_target_unnamed_data_delete_attribute_count,
+    resident_redo_zero_ratio::FLOAT AS logfile_resident_redo_zero_ratio,
+    resident_redo_pattern_score::FLOAT
+        AS logfile_resident_redo_nonzero_pattern_score,
+    (
+        COALESCE(resident_zero_ratio, 0)
+        * CAST(COALESCE(overwrite_count, 0) > 0 AS INTEGER)
+    )::FLOAT AS cross_mft_usn_zero_overwrite_score,
+    (
+        COALESCE(resident_pattern_score, 0)
+        * CAST(COALESCE(overwrite_count, 0) > 0 AS INTEGER)
+    )::FLOAT AS cross_mft_usn_pattern_overwrite_score,
     CAST(
-        (usn_order = 'overwrite_before_delete'
-            AND log_order = 'update_before_deallocate')
-        OR (usn_order = 'delete_before_overwrite'
-            AND log_order = 'deallocate_before_update')
+        COALESCE(overwrite_count, 0) > 0
+        AND COALESCE(resident_update_count, 0) > 0 AS INTEGER
+    )::FLOAT AS cross_usn_log_resident_update_both,
+    CAST(
+        COALESCE(delete_count, 0) > 0
+        AND COALESCE(deallocate_count, 0) > 0 AS INTEGER
+    )::FLOAT AS cross_usn_log_delete_both,
+    CAST(
+        COALESCE(
+            (usn_order = 'overwrite_before_delete'
+                AND log_order = 'update_before_deallocate')
+            OR (usn_order = 'delete_before_overwrite'
+                AND log_order = 'deallocate_before_update'),
+            FALSE
+        )
         AS INTEGER
-    ) AS cross_usn_log_resident_sequence_both,
-    resident_pattern_score
-        * CAST(overwrite_count > 0 AS INTEGER)
-        * CAST(resident_update_count > 0 AS INTEGER)
-        AS cross_all_resident_pattern_support_score,
-    CAST(mft_state = 'active' AS INTEGER) AS mft_state_active,
-    CAST(mft_state = 'reused' AS INTEGER) AS mft_state_reused,
-    CAST(mft_state = 'missing' AS INTEGER) AS mft_state_missing_or_unknown,
-    CAST(COALESCE(usn_order = 'no_pair', FALSE) AS INTEGER) AS usn_order_no_pair,
+    )::FLOAT AS cross_usn_log_resident_sequence_both,
+    (
+        COALESCE(resident_pattern_score, 0)
+        * CAST(COALESCE(overwrite_count, 0) > 0 AS INTEGER)
+        * CAST(COALESCE(resident_update_count, 0) > 0 AS INTEGER)
+    )::FLOAT AS cross_all_resident_pattern_support_score,
+    CAST(
+        COALESCE(overwrite_count, 0) > 0
+        AND COALESCE(delete_count, 0) > 0 AS INTEGER
+    )::FLOAT AS usn_overwrite_delete_both,
+    CAST(
+        COALESCE(resident_update_count, 0) > 0
+        AND COALESCE(deallocate_count, 0) > 0 AS INTEGER
+    )::FLOAT AS log_update_deallocate_both,
+    (
+        CAST(
+            COALESCE(resident_zero_ratio, 0) >= 0.95
+            OR COALESCE(resident_pattern_score, 0) >= 0.95 AS INTEGER
+        )
+        + CAST(
+            COALESCE(overwrite_count, 0) > 0
+            AND COALESCE(delete_count, 0) > 0 AS INTEGER
+        )
+        + CAST(
+            COALESCE(resident_update_count, 0) > 0
+            AND (
+                COALESCE(deallocate_count, 0) > 0
+                OR COALESCE(delete_attribute_count, 0) > 0
+            ) AS INTEGER
+        )
+    )::FLOAT AS cross_strong_destructive_support_count,
+    CAST(
+        COALESCE(overwrite_count, 0) > 0
+        AND COALESCE(delete_count, 0) = 0
+        AND COALESCE(deallocate_count, 0) = 0
+        AND COALESCE(delete_attribute_count, 0) = 0 AS INTEGER
+    )::FLOAT AS cross_weak_overwrite_only,
+    CAST(mft_state = 'active' AS INTEGER)::FLOAT AS mft_state_active,
+    CAST(mft_state = 'reused' AS INTEGER)::FLOAT AS mft_state_reused,
+    CAST(
+        COALESCE(overwrite_count, 0) = 0
+        OR COALESCE(delete_count, 0) = 0 AS INTEGER
+    )::FLOAT AS usn_order_no_pair,
     CAST(COALESCE(usn_order = 'overwrite_before_delete', FALSE) AS INTEGER)
-        AS usn_order_overwrite_before_delete,
-    CAST(COALESCE(usn_order = 'delete_before_overwrite', FALSE) AS INTEGER)
-        AS usn_order_delete_before_overwrite,
-    CAST(usn_order IS NULL AS INTEGER) AS usn_order_missing_or_unknown,
-    CAST(COALESCE(log_order = 'no_pair', FALSE) AS INTEGER) AS log_order_no_pair,
+        ::FLOAT AS usn_order_overwrite_before_delete,
+    CAST(usn_order IS NULL AS INTEGER)::FLOAT AS usn_order_missing_or_unknown,
+    CAST(
+        COALESCE(resident_update_count, 0) = 0
+        OR COALESCE(deallocate_count, 0) = 0 AS INTEGER
+    )::FLOAT AS log_order_no_pair,
     CAST(COALESCE(log_order = 'update_before_deallocate', FALSE) AS INTEGER)
-        AS log_order_update_before_deallocate,
+        ::FLOAT AS log_order_update_before_deallocate,
     CAST(COALESCE(log_order = 'deallocate_before_update', FALSE) AS INTEGER)
-        AS log_order_deallocate_before_update,
-    CAST(log_order IS NULL AS INTEGER) AS log_order_missing_or_unknown,
+        ::FLOAT AS log_order_deallocate_before_update,
+    CAST(log_order IS NULL AS INTEGER)::FLOAT AS log_order_missing_or_unknown,
+    LN(1 + GREATEST(COALESCE(
+        usn_target_count / NULLIF(target_record_rate, 0), 0
+    ), 0))::FLOAT AS wiping_usn_event_span_log_seconds,
+    LN(1 + GREATEST(COALESCE(overwrite_count, 0), 0))::FLOAT
+        AS wiping_usn_overwrite_count_log,
+    LN(1 + GREATEST(COALESCE(target_record_rate, 0), 0))::FLOAT
+        AS wiping_usn_rate_log,
+    CASE
+        WHEN COALESCE(overwrite_count, 0) > 0
+        THEN overwrite_close_count::DOUBLE / overwrite_count
+        ELSE 0
+    END::FLOAT AS wiping_usn_close_per_overwrite,
+    CASE
+        WHEN COALESCE(overwrite_count, 0) > 0
+        THEN delete_count::DOUBLE / overwrite_count
+        ELSE 0
+    END::FLOAT AS wiping_usn_delete_per_overwrite,
+    LN(1 + GREATEST(COALESCE(resident_update_count, 0), 0))::FLOAT
+        AS wiping_log_update_count_log,
+    CASE
+        WHEN COALESCE(resident_update_count, 0) > 0
+        THEN deallocate_count::DOUBLE / resident_update_count
+        ELSE 0
+    END::FLOAT AS wiping_log_deallocate_per_update,
     filename_source,
     filename_source <> 'placeholder' AS filename_resolved,
     observed_in_mft,

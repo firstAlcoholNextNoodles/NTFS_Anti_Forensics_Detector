@@ -188,8 +188,9 @@ def extract_feature_parquets(
     The analysis DuckDB is opened read-only.  All three Parquets are first
     written to private temporary paths and are published only after their
     schemas have been validated against the packaged CSV specifications.
-    Wiping candidate metadata is appended after the 38 canonical model
-    Features in the same Parquet. Existing output files are never overwritten.
+    Wiping candidate metadata is appended after the specification-defined
+    model Features in the same Parquet. Existing output files are never
+    overwritten.
     """
 
     if not analysis_id or not analysis_id.strip():
