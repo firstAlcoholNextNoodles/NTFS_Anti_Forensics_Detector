@@ -9,17 +9,17 @@ SHA-256을 검증한 뒤 각 기법의 Feature Parquet을 대응 모델에 전�
 ```text
 src/ntfs_anti_forensics_detector/resources/models/
 ├── hiding/
-│   ├── model.joblib
-│   ├── manifest.json
-│   ├── feature_schema.json
-│   └── preprocessing.json
-├── wiping/
 │   ├── model.ubj
 │   ├── manifest.json
 │   ├── feature_schema.json
 │   └── preprocessing.json
+├── wiping/
+│   ├── model.cbm
+│   ├── manifest.json
+│   ├── feature_schema.json
+│   └── preprocessing.json
 └── timestomping/
-    ├── model.ubj
+    ├── model.joblib
     ├── manifest.json
     ├── feature_schema.json
     └── preprocessing.json
@@ -30,7 +30,7 @@ src/ntfs_anti_forensics_detector/resources/models/
 
 ## File meanings
 
-- `model.joblib` 또는 `model.ubj`: 학습이 끝난 모델 본체다.
+- `model.ubj`, `model.cbm` 또는 `model.joblib`: 학습이 끝난 모델 본체다.
 - `manifest.json`: 번들 버전, 탐지 기법, 런타임, 구성 파일 경로와
   SHA-256, 판정 임계값 및 출력 형식을 선언한다.
 - `feature_schema.json`: 해당 모델이 입력받는 Feature의 이름과 순서를
@@ -42,9 +42,9 @@ src/ntfs_anti_forensics_detector/resources/models/
 
 | 기법 | 입력 Parquet | 원본 Feature | 모델 입력 | 모델 |
 | --- | --- | ---: | ---: | --- |
-| Hiding | `hiding.parquet` | 25 | 25 | scikit-learn Pipeline joblib |
-| Wiping | `wiping.parquet` | 38 | 64 | XGBoost UBJ |
-| Timestomping | `timestomping.parquet` | 20 | 20 | XGBoost UBJ |
+| Hiding | `hiding.parquet` | 31 | 31 | XGBoost UBJ |
+| Wiping | `wiping.parquet` | 47 | 47 | CatBoost CBM |
+| Timestomping | `timestomping.parquet` | 40 | 40 | scikit-learn Pipeline joblib |
 
 각 Parquet에는 추적용 식별자인 `analysis_id`, `entry_number`,
 `sequence_number`, `filename`이 포함되지만 모델 입력에는 사용하지 않는다.
@@ -60,17 +60,11 @@ Adapter는 `feature_schema.json`에 선언된 Feature만 선언 순서대로 선
 
 기법별 전처리는 다음과 같다.
 
-- Hiding: joblib Pipeline에 포함된
+- Hiding: NaN을 XGBoost의 native missing value로 전달한다.
+- Wiping: NaN을 CatBoost의 native missing value로 전달한다.
+- Timestomping: joblib Pipeline 내부의
   `SimpleImputer(strategy="median", keep_empty_features=True)`가 결측값을
   처리한다.
-- Wiping: `preprocessing.json`에 저장된 중앙값으로 38개 Feature를 대치한
-  뒤 지정된 26개 missing indicator를 추가해 64개 입력을 만든다.
-- Timestomping: 별도 대치 없이 NaN을 XGBoost의 native missing value로
-  전달한다.
-
-Wiping Adapter는 결측 여부를 대치 전에 기록한다. 38개 Feature를
-`statistics_by_feature`로 대치한 뒤 `source_feature_indices` 순서의 26개
-indicator를 뒤에 붙여 64개를 만들고 `XGBClassifier.predict()`를 호출한다.
 
 기법별 Parquet이 0행이면 해당 기법은 분석 실패로 기록하고 나머지
 모델은 Hiding, Wiping, Timestomping 순서로 계속 실행한다.
@@ -84,7 +78,8 @@ indicator를 뒤에 붙여 64개를 만들고 `XGBClassifier.predict()`를 호�
 - pandas 2.2.3
 - scikit-learn 1.6.1
 - joblib 1.5.3
-- XGBoost 3.4.0
+- XGBoost 3.4.1
+- CatBoost 1.2.10
 - macOS XGBoost 실행 시 OpenMP 런타임(`libomp`)
 
 CLI·오케스트레이터와 모델 Adapter는 모델 기준 환경과 동일한 Python 3.12

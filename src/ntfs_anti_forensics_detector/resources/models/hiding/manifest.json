@@ -1,15 +1,12 @@
 {
-  "bundle_version": "v2",
-  "technique": "hiding",
-  "feature_set": "ntfs-integrated-hiding-25-v2",
-  "feature_schema_version": 1,
-  "source_artifacts": [
-    "MFT",
-    "UsnJrnl_J",
-    "LogFile"
-  ],
-  "prediction_unit": "file",
-  "model_feature_columns": [
+  "bundle_version": "v1",
+  "detect_label": "Detect",
+  "feature_schema_file": "feature_schema.json",
+  "feature_schema_version": "technique_feature_schema_v1",
+  "feature_set": "hiding_feature_set_v1",
+  "model_file": "model.ubj",
+  "model_input_feature_count": 31,
+  "model_input_features": [
     "hiding_ads_any_nonresident",
     "hiding_ads_content_entropy",
     "hiding_ads_count",
@@ -27,8 +24,14 @@
     "hiding_ea_size",
     "hiding_has_extended_attribute",
     "hiding_log_attribute_add_count",
+    "hiding_filename_bidi_control_count",
+    "hiding_filename_zero_width_count",
+    "hiding_filename_double_extension",
     "hiding_mft_record_slack_size",
     "hiding_mft_slack_byte_entropy",
+    "hiding_mft_slack_prefix_nonzero_run",
+    "hiding_mft_slack_prefix_printable_run",
+    "hiding_mft_slack_printable_ratio",
     "hiding_mft_slack_nonzero_ratio",
     "hiding_mft_slack_nonzero_run_max",
     "hiding_usn_basic_info_change_count",
@@ -36,66 +39,33 @@
     "hiding_usn_ea_change_count",
     "hiding_usn_named_data_event_count"
   ],
-  "model_runtime": "scikit-learn-python",
-  "runtime_version": "1.6.1",
-  "python_version": "3.12.13",
-  "numpy_version": "2.0.2",
-  "pandas_version": "2.2.3",
-  "scikit_learn_version": "1.6.1",
-  "joblib_version": "1.5.3",
-  "model_file": "model.joblib",
-  "feature_schema_file": "feature_schema.json",
-  "preprocessing_file": "preprocessing.json",
-  "raw_feature_count": 25,
-  "model_input_count": 25,
-  "decision_threshold": 0.5,
-  "output_type": "binary_label",
-  "detect_label": "Detect",
+  "model_runtime": "xgboost",
+  "negative_class": 0,
   "not_detect_label": "Not Detect",
+  "output_type": "binary_label",
   "positive_class": 1,
-  "target": "suspicious_use",
-  "created_at_utc": "2026-08-18T20:34:28.785482+00:00",
-  "seed": 42,
-  "model_type": "Pipeline(SimpleImputer + RandomForestClassifier)",
-  "serialization": "joblib",
-  "training_rows": 25005,
-  "training_class_counts": {
-    "0": 21260,
-    "1": 3745
+  "preprocessing_file": "preprocessing.json",
+  "runtime_version": "3.4.1",
+  "sha256": {
+    "feature_schema.json": "140e634a927746b2d898dbd7189dd70c432dcb3979f70de02c9974d8d59dcead",
+    "model.ubj": "ad0f9c55410ec26e31f704bd020e9797af82f2613d8f0f03caad750cb76a3e53",
+    "preprocessing.json": "65d2b14869b825e785d2943de39ddeeec435f1e158206b25f98425ccfaf8fa34"
   },
-  "training_parameters": {
-    "n_estimators": 450,
-    "max_depth": 12,
-    "min_samples_leaf": 2,
-    "min_samples_split": 8,
-    "max_features": 0.4,
-    "bootstrap": true,
-    "class_weight": "balanced_subsample"
-  },
-  "row_resampling": "none",
-  "test_metrics": {
-    "dataset": "TEST",
-    "accuracy": 0.9883351997013811,
-    "precision": 0.9181159420289855,
-    "recall": 0.9906176700547302,
-    "f1": 0.9529898458066942,
-    "roc_auc": 0.9996612654446926,
-    "average_precision": 0.997751227681571,
-    "tn": 9324,
-    "fp": 113,
-    "fn": 12,
-    "tp": 1267,
-    "negative_fpr": 0.01197414432552718
-  },
-  "files": {
-    "model.joblib": {
-      "sha256": "0692d5fb49662e063d78394795d3c6a2378a8eea8b959b534ad56235e074f708"
-    },
-    "feature_schema.json": {
-      "sha256": "8e87632cf05a0f8e2ac5cabee674ce963ceb0c912c845b49f610e48e91860808"
-    },
-    "preprocessing.json": {
-      "sha256": "36ff738e115c6d8c8d55ec402882f1630e8e7a665821db07baadaabe993ec0b2"
-    }
+  "source_artifacts": [
+    "MFT",
+    "UsnJrnl_J",
+    "LogFile"
+  ],
+  "technique": "hiding",
+  "threshold": 0.5,
+  "training": {
+    "cv_f1_mean": 0.9416,
+    "cv_f1_std": 0.0693,
+    "cv_group_column": "cv_group",
+    "cv_splits": 5,
+    "cv_type": "StratifiedGroupKFold",
+    "seed": 42,
+    "target_column": "label",
+    "test_used_for_training": false
   }
 }

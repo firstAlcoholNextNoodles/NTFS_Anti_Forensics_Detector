@@ -20,7 +20,6 @@ from ntfs_anti_forensics_detector.detectors import (
     run_technique_inference,
 )
 from ntfs_anti_forensics_detector.detectors.inference import (
-    _prepare_wiping_features,
     _select_features,
 )
 
@@ -44,10 +43,17 @@ def _write_feature_parquet(
     *,
     include_row: bool,
     filename: str | None = "default",
+    missing_first_feature: bool = False,
 ) -> None:
+    feature_names = _feature_names(technique)
     feature_columns = ",\n                ".join(
-        f"0.0::FLOAT AS {_quote_identifier(name)}"
-        for name in _feature_names(technique)
+        (
+            "NULL::FLOAT"
+            if missing_first_feature and index == 0
+            else "0.0::FLOAT"
+        )
+        + f" AS {_quote_identifier(name)}"
+        for index, name in enumerate(feature_names)
     )
     where_clause = "" if include_row else "WHERE FALSE"
     filename_sql = (
@@ -93,31 +99,6 @@ class ModelInferenceTests(unittest.TestCase):
         self.assertTrue(np.isnan(converted.iloc[0, 1]))
         self.assertTrue(np.isnan(converted.iloc[0, 2]))
 
-    def test_wiping_preprocessing_records_missing_before_imputation(self) -> None:
-        with open_packaged_model_bundle("wiping") as bundle:
-            values = np.zeros((1, len(bundle.feature_names)), dtype=np.float32)
-            values[0, 0] = 5.0
-            values[0, 1] = np.nan
-            values[0, 2] = np.nan
-            values[0, 3] = np.nan
-            features = pd.DataFrame(values, columns=bundle.feature_names)
-
-            prepared = _prepare_wiping_features(features, bundle)
-            statistics = bundle.preprocessing["imputation"]["statistics_by_feature"]
-
-        self.assertEqual(prepared.shape, (1, 64))
-        self.assertEqual(prepared.dtypes.unique().tolist(), [np.dtype("float32")])
-        self.assertEqual(float(prepared.iloc[0, 0]), 5.0)
-        self.assertEqual(
-            float(prepared.iloc[0, 1]),
-            float(statistics["mft_data_resident"]),
-        )
-        self.assertEqual(
-            float(prepared.iloc[0, 2]),
-            float(statistics["mft_resident_zero_ratio"]),
-        )
-        self.assertEqual(prepared.iloc[0, 38:41].tolist(), [1.0, 1.0, 1.0])
-
     def test_each_packaged_model_returns_one_binary_file_result(self) -> None:
         with TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
@@ -140,6 +121,26 @@ class ModelInferenceTests(unittest.TestCase):
                 self.assertEqual(row.filename, f"{technique}.txt")
                 self.assertIn(
                     row.label,
+                    (DetectionLabel.NOT_DETECTED, DetectionLabel.DETECTED),
+                )
+
+    def test_each_packaged_model_accepts_declared_missing_values(self) -> None:
+        with TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            for technique in DETECTOR_ORDER:
+                parquet_path = root / f"{technique}.parquet"
+                _write_feature_parquet(
+                    parquet_path,
+                    technique,
+                    include_row=True,
+                    missing_first_feature=True,
+                )
+
+                result = run_technique_inference(technique, parquet_path)
+
+                self.assertEqual(len(result.rows), 1)
+                self.assertIn(
+                    result.rows[0].label,
                     (DetectionLabel.NOT_DETECTED, DetectionLabel.DETECTED),
                 )
 

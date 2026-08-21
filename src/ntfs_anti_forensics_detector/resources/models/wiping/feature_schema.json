@@ -1,259 +1,261 @@
 {
-  "schema_version": "wiping-feature-v1",
-  "prediction_unit": "file",
-  "id_columns": [
-    {
-      "name": "case",
-      "dtype": "string",
-      "nullable": false
-    },
-    {
-      "name": "entry_number",
-      "dtype": "int64",
-      "nullable": false
-    },
-    {
-      "name": "sequence_number",
-      "dtype": "string",
-      "nullable": false
-    },
-    {
-      "name": "filename",
-      "dtype": "string",
-      "nullable": false
-    }
-  ],
   "feature_columns": [
     {
-      "index": 0,
+      "dtype": "float32",
       "name": "mft_unnamed_data_present",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 1,
+      "dtype": "float32",
       "name": "mft_data_resident",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 2,
+      "dtype": "float32",
       "name": "mft_resident_zero_ratio",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 3,
+      "dtype": "float32",
       "name": "mft_resident_nonzero_pattern_score",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 4,
+      "dtype": "float32",
       "name": "mft_resident_entropy",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 5,
+      "dtype": "float32",
       "name": "mft_si_fn_created_max_abs_delta_seconds",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 6,
+      "dtype": "float32",
       "name": "mft_unnamed_data_allocated_to_real_ratio",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 7,
+      "dtype": "float32",
       "name": "mft_unnamed_data_run_count",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 8,
+      "dtype": "float32",
       "name": "usn_data_overwrite_record_count",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 9,
+      "dtype": "float32",
       "name": "usn_file_delete_record_count",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 10,
+      "dtype": "float32",
       "name": "usn_overwrite_close_record_count",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 11,
+      "dtype": "float32",
       "name": "usn_rename_pair_count",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 12,
+      "dtype": "float32",
       "name": "usn_overwrite_without_delete",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 13,
+      "dtype": "float32",
       "name": "usn_target_record_count",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 14,
+      "dtype": "float32",
       "name": "usn_target_record_rate_per_second",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 15,
+      "dtype": "float32",
       "name": "usn_named_data_reason_record_count",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 16,
+      "dtype": "float32",
       "name": "logfile_target_resident_data_update_record_count",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 17,
+      "dtype": "float32",
       "name": "logfile_target_base_frs_deallocate_count",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 18,
+      "dtype": "float32",
       "name": "logfile_target_unnamed_data_delete_attribute_count",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 19,
+      "dtype": "float32",
       "name": "logfile_resident_redo_zero_ratio",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 20,
+      "dtype": "float32",
       "name": "logfile_resident_redo_nonzero_pattern_score",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 21,
+      "dtype": "float32",
       "name": "cross_mft_usn_zero_overwrite_score",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 22,
+      "dtype": "float32",
       "name": "cross_mft_usn_pattern_overwrite_score",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 23,
+      "dtype": "float32",
       "name": "cross_usn_log_resident_update_both",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 24,
+      "dtype": "float32",
       "name": "cross_usn_log_delete_both",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 25,
+      "dtype": "float32",
       "name": "cross_usn_log_resident_sequence_both",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 26,
+      "dtype": "float32",
       "name": "cross_all_resident_pattern_support_score",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 27,
+      "dtype": "float32",
+      "name": "usn_overwrite_delete_both",
+      "nullable": true
+    },
+    {
+      "dtype": "float32",
+      "name": "log_update_deallocate_both",
+      "nullable": true
+    },
+    {
+      "dtype": "float32",
+      "name": "cross_strong_destructive_support_count",
+      "nullable": true
+    },
+    {
+      "dtype": "float32",
+      "name": "cross_weak_overwrite_only",
+      "nullable": true
+    },
+    {
+      "dtype": "float32",
       "name": "mft_state_active",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 28,
+      "dtype": "float32",
       "name": "mft_state_reused",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 29,
-      "name": "mft_state_missing_or_unknown",
       "dtype": "float32",
-      "nullable": true
-    },
-    {
-      "index": 30,
       "name": "usn_order_no_pair",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 31,
+      "dtype": "float32",
       "name": "usn_order_overwrite_before_delete",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 32,
-      "name": "usn_order_delete_before_overwrite",
       "dtype": "float32",
-      "nullable": true
-    },
-    {
-      "index": 33,
       "name": "usn_order_missing_or_unknown",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 34,
+      "dtype": "float32",
       "name": "log_order_no_pair",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 35,
+      "dtype": "float32",
       "name": "log_order_update_before_deallocate",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 36,
+      "dtype": "float32",
       "name": "log_order_deallocate_before_update",
-      "dtype": "float32",
       "nullable": true
     },
     {
-      "index": 37,
-      "name": "log_order_missing_or_unknown",
       "dtype": "float32",
+      "name": "log_order_missing_or_unknown",
+      "nullable": true
+    },
+    {
+      "dtype": "float32",
+      "name": "wiping_usn_event_span_log_seconds",
+      "nullable": true
+    },
+    {
+      "dtype": "float32",
+      "name": "wiping_usn_overwrite_count_log",
+      "nullable": true
+    },
+    {
+      "dtype": "float32",
+      "name": "wiping_usn_rate_log",
+      "nullable": true
+    },
+    {
+      "dtype": "float32",
+      "name": "wiping_usn_close_per_overwrite",
+      "nullable": true
+    },
+    {
+      "dtype": "float32",
+      "name": "wiping_usn_delete_per_overwrite",
+      "nullable": true
+    },
+    {
+      "dtype": "float32",
+      "name": "wiping_log_update_count_log",
+      "nullable": true
+    },
+    {
+      "dtype": "float32",
+      "name": "wiping_log_deallocate_per_update",
       "nullable": true
     }
   ],
-  "target_column": null,
-  "strict_feature_order": true,
-  "extra_feature_columns_allowed": true
+  "feature_count": 47,
+  "feature_set": "wiping_feature_set_v1",
+  "identifier_columns": [
+    {
+      "dtype": "int64",
+      "name": "entry_number",
+      "nullable": false
+    },
+    {
+      "dtype": "int64",
+      "name": "sequence_number",
+      "nullable": false
+    },
+    {
+      "dtype": "string",
+      "name": "filename",
+      "nullable": false
+    }
+  ],
+  "prediction_unit": "file",
+  "schema_version": "technique_feature_schema_v1",
+  "technique": "wiping"
 }

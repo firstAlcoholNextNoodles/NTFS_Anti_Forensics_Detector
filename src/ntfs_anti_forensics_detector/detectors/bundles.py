@@ -23,25 +23,29 @@ _REQUIRED_MANIFEST_FIELDS: Final = frozenset(
         "feature_set",
         "feature_schema_version",
         "source_artifacts",
-        "prediction_unit",
         "model_runtime",
         "runtime_version",
-        "python_version",
         "model_file",
         "feature_schema_file",
         "preprocessing_file",
-        "raw_feature_count",
-        "model_input_count",
-        "decision_threshold",
+        "model_input_feature_count",
+        "model_input_features",
+        "threshold",
         "output_type",
         "detect_label",
         "not_detect_label",
         "positive_class",
-        "files",
+        "negative_class",
+        "sha256",
     }
 )
 _SAFE_FILENAME: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _SHA256: Final = re.compile(r"^[0-9a-f]{64}$")
+_RUNTIME_MODEL_SUFFIXES: Final = {
+    "xgboost": ".ubj",
+    "catboost": ".cbm",
+    "scikit-learn/joblib": ".joblib",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,7 +69,7 @@ class ModelBundle:
 
     @property
     def model_input_count(self) -> int:
-        return int(self.manifest["model_input_count"])
+        return int(self.manifest["model_input_feature_count"])
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,25 +204,24 @@ def _verify_integrity(
     technique: str,
     required_filenames: tuple[str, ...],
 ) -> None:
-    declared = manifest.get("files")
+    declared = manifest.get("sha256")
     if not isinstance(declared, dict):
         raise _error(
-            f"{technique} manifest files must be a JSON object",
+            f"{technique} manifest sha256 must be a JSON object",
             stage="manifest_validation",
             technique=technique,
             path=root / "manifest.json",
         )
 
     for filename in required_filenames:
-        metadata = declared.get(filename)
-        if not isinstance(metadata, dict):
+        expected = declared.get(filename)
+        if expected is None:
             raise _error(
                 f"{technique} manifest has no integrity record for {filename}",
                 stage="manifest_validation",
                 technique=technique,
                 path=root / "manifest.json",
             )
-        expected = metadata.get("sha256")
         if not isinstance(expected, str) or _SHA256.fullmatch(expected) is None:
             raise _error(
                 f"{technique} manifest has an invalid SHA-256 for {filename}",
@@ -327,6 +330,23 @@ def validate_model_bundle_directory(
             technique=technique,
             path=manifest_path,
         )
+    runtime = manifest["model_runtime"]
+    expected_suffix = _RUNTIME_MODEL_SUFFIXES.get(runtime)
+    if expected_suffix is None or not model_filename.endswith(expected_suffix):
+        raise _error(
+            f"{technique} model runtime and filename do not match: "
+            f"{runtime!r}, {model_filename!r}",
+            stage="manifest_validation",
+            technique=technique,
+            path=manifest_path,
+        )
+    if not isinstance(manifest["runtime_version"], str) or not manifest["runtime_version"]:
+        raise _error(
+            f"{technique} runtime_version must be a non-empty string",
+            stage="manifest_validation",
+            technique=technique,
+            path=manifest_path,
+        )
 
     _verify_integrity(
         root,
@@ -361,9 +381,23 @@ def validate_model_bundle_directory(
             technique=technique,
             path=schema_path,
         )
-    if manifest["raw_feature_count"] != len(names):
+    if schema.get("technique") != technique:
         raise _error(
-            f"{technique} raw_feature_count does not match Feature Schema",
+            f"{technique} Feature Schema technique does not match directory",
+            stage="schema_validation",
+            technique=technique,
+            path=schema_path,
+        )
+    if schema.get("feature_set") != manifest["feature_set"]:
+        raise _error(
+            f"{technique} manifest and Feature Schema sets do not match",
+            stage="schema_validation",
+            technique=technique,
+            path=schema_path,
+        )
+    if schema.get("prediction_unit") != "file":
+        raise _error(
+            f"{technique} Feature Schema prediction_unit must be file",
             stage="schema_validation",
             technique=technique,
             path=schema_path,
@@ -377,39 +411,86 @@ def validate_model_bundle_directory(
             path=schema_path,
         )
 
-    manifest_names = manifest.get("model_feature_columns")
-    if manifest_names is not None and manifest_names != list(names):
+    manifest_names = manifest.get("model_input_features")
+    if manifest_names != list(names):
         raise _error(
             f"{technique} manifest Feature order does not match Feature Schema",
             stage="schema_validation",
             technique=technique,
             path=manifest_path,
         )
-    preprocessing_names = preprocessing.get("input_feature_order")
-    if preprocessing_names is not None and preprocessing_names != list(names):
+    preprocessing_names = preprocessing.get("input_feature_columns")
+    if preprocessing_names != list(names):
         raise _error(
             f"{technique} preprocessing Feature order does not match Feature Schema",
             stage="preprocessing_validation",
             technique=technique,
             path=preprocessing_path,
         )
-
-    model_input_count = manifest["model_input_count"]
-    if not isinstance(model_input_count, int) or model_input_count <= 0:
+    if (
+        preprocessing.get("column_selection")
+        != "select_by_name_in_declared_order"
+        or preprocessing.get("dtype") != "float32"
+        or preprocessing.get("infinity_handling")
+        != "replace_positive_and_negative_infinity_with_null"
+        or preprocessing.get("categorical_encoding") is not None
+        or preprocessing.get("log_transform") is not None
+        or preprocessing.get("scaling") is not None
+    ):
         raise _error(
-            f"{technique} model_input_count must be a positive integer",
+            f"{technique} preprocessing numeric contract is invalid",
+            stage="preprocessing_validation",
+            technique=technique,
+            path=preprocessing_path,
+        )
+    missing_contract = preprocessing.get("missing_value_handling")
+    if not isinstance(missing_contract, dict):
+        raise _error(
+            f"{technique} preprocessing missing-value contract is invalid",
+            stage="preprocessing_validation",
+            technique=technique,
+            path=preprocessing_path,
+        )
+    if runtime in {"xgboost", "catboost"}:
+        valid_missing_contract = (
+            missing_contract.get("included_in_model") is True
+            and missing_contract.get("method") == "model_native"
+        )
+    else:
+        valid_missing_contract = (
+            missing_contract.get("included_in_model_pipeline") is True
+            and missing_contract.get("method") == "median"
+            and missing_contract.get("keep_empty_features") is True
+            and missing_contract.get("add_indicator") is False
+        )
+    if not valid_missing_contract:
+        raise _error(
+            f"{technique} preprocessing missing-value contract is unsupported",
+            stage="preprocessing_validation",
+            technique=technique,
+            path=preprocessing_path,
+        )
+
+    model_input_count = manifest["model_input_feature_count"]
+    if (
+        not isinstance(model_input_count, int)
+        or isinstance(model_input_count, bool)
+        or model_input_count != len(names)
+    ):
+        raise _error(
+            f"{technique} model_input_feature_count does not match Feature Schema",
             stage="manifest_validation",
             technique=technique,
             path=manifest_path,
         )
-    threshold = manifest["decision_threshold"]
+    threshold = manifest["threshold"]
     if (
         not isinstance(threshold, (int, float))
         or isinstance(threshold, bool)
         or not 0 <= threshold <= 1
     ):
         raise _error(
-            f"{technique} decision_threshold must be between 0 and 1",
+            f"{technique} threshold must be between 0 and 1",
             stage="manifest_validation",
             technique=technique,
             path=manifest_path,
@@ -419,6 +500,7 @@ def validate_model_bundle_directory(
         or manifest["detect_label"] != "Detect"
         or manifest["not_detect_label"] != "Not Detect"
         or manifest["positive_class"] != 1
+        or manifest["negative_class"] != 0
     ):
         raise _error(
             f"{technique} manifest has an invalid binary output contract",
