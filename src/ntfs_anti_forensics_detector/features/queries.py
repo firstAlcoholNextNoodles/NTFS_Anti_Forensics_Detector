@@ -306,37 +306,15 @@ SELECT
     entry_number,
     sequence_number,
     filename,
-    hiding_ads_any_nonresident,
-    hiding_ads_content_entropy,
-    hiding_ads_count,
-    hiding_ads_on_directory,
-    hiding_ads_to_main_size_ratio,
-    hiding_ads_total_size,
-    hiding_attr_hidden,
-    hiding_attr_hidden_and_system,
-    hiding_attr_si_fn_mismatch_count,
-    hiding_attr_system,
-    hiding_attribute_count,
-    hiding_cross_ads_usn_consistency,
-    hiding_cross_artifact_presence_count,
-    hiding_cross_attr_usn_consistency,
-    hiding_ea_size,
-    hiding_has_extended_attribute,
-    hiding_log_attribute_add_count,
-    hiding_filename_bidi_control_count,
-    hiding_filename_zero_width_count,
-    hiding_filename_double_extension,
-    hiding_mft_record_slack_size,
-    hiding_mft_slack_byte_entropy,
-    hiding_mft_slack_prefix_nonzero_run,
-    hiding_mft_slack_prefix_printable_run,
-    hiding_mft_slack_printable_ratio,
-    hiding_mft_slack_nonzero_ratio,
-    hiding_mft_slack_nonzero_run_max,
-    hiding_usn_basic_info_change_count,
     hiding_usn_create_to_ads_delay,
-    hiding_usn_ea_change_count,
-    hiding_usn_named_data_event_count
+    hiding_ads_content_entropy,
+    hiding_mft_record_slack_size,
+    hiding_log_attribute_add_count,
+    hiding_ads_total_size,
+    hiding_ea_size,
+    hiding_mft_slack_prefix_printable_run,
+    hiding_attr_hidden,
+    hiding_mft_slack_nonzero_ratio
 FROM base_features
 """
 
@@ -864,50 +842,13 @@ SELECT
     entry_number,
     sequence_number,
     filename,
-    usn_si_future_count,
-    usn_si_past_count,
-    log_si_candidate_count,
-    log_si_forward_field_count,
-    log_si_backward_field_count,
-    log_si_mac_changed_field_count,
-    log_si_mac_backward_field_count,
+    ts_usn_entry_modified_abs_log_seconds,
     cross_mft_log_mac_support_count,
-    cross_usn_log_basic_info_both,
     ts_mft_created_abs_log_seconds,
     ts_usn_created_abs_log_seconds,
     ts_usn_modified_abs_log_seconds,
-    ts_usn_entry_modified_abs_log_seconds,
-    raw_mft_available,
-    raw_usn_available,
-    raw_log_si_available,
-    usn_create_count,
-    usn_basic_info_count,
-    usn_close_count,
-    usn_basic_close_same_record_count,
-    si_created_before_usn_create_5s,
-    si_created_before_usn_create_30d,
-    si_created_is_oldest,
-    si_created_is_newest,
-    si_timestamp_unique_count,
-    cross_log_current_match_usn_basic_close,
-    mft_created_fn_median_signed_log_seconds,
-    log_created_changed_count,
-    log_created_after_matches_mft_count,
     log_created_matched_signed_log_seconds,
-    mft_modified_fn_median_signed_log_seconds,
-    log_modified_changed_count,
-    log_modified_after_matches_mft_count,
-    mft_entry_modified_fn_median_signed_log_seconds,
-    log_entry_modified_changed_count,
-    log_entry_modified_after_matches_mft_count,
-    mft_accessed_fn_median_signed_log_seconds,
-    log_accessed_changed_count,
-    log_accessed_after_matches_mft_count,
-    CASE WHEN created_minus_usn_basic_signed_log IS NOT NULL
-        THEN (
-            created_minus_usn_basic_signed_log - case_median
-        ) / (case_mad + 0.000001)
-    END::FLOAT AS mft_created_minus_usn_basic_signed_log_seconds__case_rz
+    usn_basic_close_same_record_count
 FROM case_scaled
 """
 
@@ -1259,139 +1200,26 @@ SELECT
     entry_number,
     sequence_number,
     filename,
-    unnamed_data_present::FLOAT AS mft_unnamed_data_present,
-    data_resident::FLOAT AS mft_data_resident,
-    resident_zero_ratio::FLOAT AS mft_resident_zero_ratio,
-    resident_pattern_score::FLOAT AS mft_resident_nonzero_pattern_score,
-    resident_entropy::FLOAT AS mft_resident_entropy,
-    si_fn_created_delta_seconds::FLOAT
-        AS mft_si_fn_created_max_abs_delta_seconds,
-    allocated_to_real_ratio::FLOAT
-        AS mft_unnamed_data_allocated_to_real_ratio,
-    data_run_count::FLOAT AS mft_unnamed_data_run_count,
-    overwrite_count::FLOAT AS usn_data_overwrite_record_count,
-    delete_count::FLOAT AS usn_file_delete_record_count,
-    overwrite_close_count::FLOAT AS usn_overwrite_close_record_count,
-    rename_pair_count::FLOAT AS usn_rename_pair_count,
-    CASE
-        WHEN usn_target_count IS NULL THEN NULL
-        WHEN overwrite_count > 0 AND delete_count = 0 THEN 1.0 ELSE 0.0
-    END::FLOAT AS usn_overwrite_without_delete,
-    usn_target_count::FLOAT AS usn_target_record_count,
-    target_record_rate::FLOAT AS usn_target_record_rate_per_second,
-    named_data_count::FLOAT AS usn_named_data_reason_record_count,
-    resident_update_count::FLOAT
-        AS logfile_target_resident_data_update_record_count,
-    deallocate_count::FLOAT AS logfile_target_base_frs_deallocate_count,
-    delete_attribute_count::FLOAT
-        AS logfile_target_unnamed_data_delete_attribute_count,
-    resident_redo_zero_ratio::FLOAT AS logfile_resident_redo_zero_ratio,
-    resident_redo_pattern_score::FLOAT
-        AS logfile_resident_redo_nonzero_pattern_score,
-    (
-        COALESCE(resident_zero_ratio, 0)
-        * CAST(COALESCE(overwrite_count, 0) > 0 AS INTEGER)
-    )::FLOAT AS cross_mft_usn_zero_overwrite_score,
-    (
-        COALESCE(resident_pattern_score, 0)
-        * CAST(COALESCE(overwrite_count, 0) > 0 AS INTEGER)
-    )::FLOAT AS cross_mft_usn_pattern_overwrite_score,
-    CAST(
-        COALESCE(overwrite_count, 0) > 0
-        AND COALESCE(resident_update_count, 0) > 0 AS INTEGER
-    )::FLOAT AS cross_usn_log_resident_update_both,
-    CAST(
-        COALESCE(delete_count, 0) > 0
-        AND COALESCE(deallocate_count, 0) > 0 AS INTEGER
-    )::FLOAT AS cross_usn_log_delete_both,
-    CAST(
-        COALESCE(
-            (usn_order = 'overwrite_before_delete'
-                AND log_order = 'update_before_deallocate')
-            OR (usn_order = 'delete_before_overwrite'
-                AND log_order = 'deallocate_before_update'),
-            FALSE
-        )
-        AS INTEGER
-    )::FLOAT AS cross_usn_log_resident_sequence_both,
-    (
-        COALESCE(resident_pattern_score, 0)
-        * CAST(COALESCE(overwrite_count, 0) > 0 AS INTEGER)
-        * CAST(COALESCE(resident_update_count, 0) > 0 AS INTEGER)
-    )::FLOAT AS cross_all_resident_pattern_support_score,
-    CAST(
-        COALESCE(overwrite_count, 0) > 0
-        AND COALESCE(delete_count, 0) > 0 AS INTEGER
-    )::FLOAT AS usn_overwrite_delete_both,
-    CAST(
-        COALESCE(resident_update_count, 0) > 0
-        AND COALESCE(deallocate_count, 0) > 0 AS INTEGER
-    )::FLOAT AS log_update_deallocate_both,
-    (
-        CAST(
-            COALESCE(resident_zero_ratio, 0) >= 0.95
-            OR COALESCE(resident_pattern_score, 0) >= 0.95 AS INTEGER
-        )
-        + CAST(
-            COALESCE(overwrite_count, 0) > 0
-            AND COALESCE(delete_count, 0) > 0 AS INTEGER
-        )
-        + CAST(
-            COALESCE(resident_update_count, 0) > 0
-            AND (
-                COALESCE(deallocate_count, 0) > 0
-                OR COALESCE(delete_attribute_count, 0) > 0
-            ) AS INTEGER
-        )
-    )::FLOAT AS cross_strong_destructive_support_count,
-    CAST(
-        COALESCE(overwrite_count, 0) > 0
-        AND COALESCE(delete_count, 0) = 0
-        AND COALESCE(deallocate_count, 0) = 0
-        AND COALESCE(delete_attribute_count, 0) = 0 AS INTEGER
-    )::FLOAT AS cross_weak_overwrite_only,
-    CAST(mft_state = 'active' AS INTEGER)::FLOAT AS mft_state_active,
-    CAST(mft_state = 'reused' AS INTEGER)::FLOAT AS mft_state_reused,
-    CAST(
-        COALESCE(overwrite_count, 0) = 0
-        OR COALESCE(delete_count, 0) = 0 AS INTEGER
-    )::FLOAT AS usn_order_no_pair,
-    CAST(COALESCE(usn_order = 'overwrite_before_delete', FALSE) AS INTEGER)
-        ::FLOAT AS usn_order_overwrite_before_delete,
-    CAST(usn_order IS NULL AS INTEGER)::FLOAT AS usn_order_missing_or_unknown,
-    CAST(
-        COALESCE(resident_update_count, 0) = 0
-        OR COALESCE(deallocate_count, 0) = 0 AS INTEGER
-    )::FLOAT AS log_order_no_pair,
-    CAST(COALESCE(log_order = 'update_before_deallocate', FALSE) AS INTEGER)
-        ::FLOAT AS log_order_update_before_deallocate,
-    CAST(COALESCE(log_order = 'deallocate_before_update', FALSE) AS INTEGER)
-        ::FLOAT AS log_order_deallocate_before_update,
-    CAST(log_order IS NULL AS INTEGER)::FLOAT AS log_order_missing_or_unknown,
-    LN(1 + GREATEST(COALESCE(
-        usn_target_count / NULLIF(target_record_rate, 0), 0
-    ), 0))::FLOAT AS wiping_usn_event_span_log_seconds,
-    LN(1 + GREATEST(COALESCE(overwrite_count, 0), 0))::FLOAT
-        AS wiping_usn_overwrite_count_log,
-    LN(1 + GREATEST(COALESCE(target_record_rate, 0), 0))::FLOAT
-        AS wiping_usn_rate_log,
     CASE
         WHEN COALESCE(overwrite_count, 0) > 0
         THEN overwrite_close_count::DOUBLE / overwrite_count
         ELSE 0
     END::FLOAT AS wiping_usn_close_per_overwrite,
-    CASE
-        WHEN COALESCE(overwrite_count, 0) > 0
-        THEN delete_count::DOUBLE / overwrite_count
-        ELSE 0
-    END::FLOAT AS wiping_usn_delete_per_overwrite,
-    LN(1 + GREATEST(COALESCE(resident_update_count, 0), 0))::FLOAT
-        AS wiping_log_update_count_log,
-    CASE
-        WHEN COALESCE(resident_update_count, 0) > 0
-        THEN deallocate_count::DOUBLE / resident_update_count
-        ELSE 0
-    END::FLOAT AS wiping_log_deallocate_per_update,
+    usn_target_count::FLOAT AS usn_target_record_count,
+    LN(1 + GREATEST(COALESCE(
+        usn_target_count / NULLIF(target_record_rate, 0), 0
+    ), 0))::FLOAT AS wiping_usn_event_span_log_seconds,
+    allocated_to_real_ratio::FLOAT
+        AS mft_unnamed_data_allocated_to_real_ratio,
+    resident_redo_pattern_score::FLOAT
+        AS logfile_resident_redo_nonzero_pattern_score,
+    resident_redo_zero_ratio::FLOAT AS logfile_resident_redo_zero_ratio,
+    data_run_count::FLOAT AS mft_unnamed_data_run_count,
+    named_data_count::FLOAT AS usn_named_data_reason_record_count,
+    CAST(
+        COALESCE(overwrite_count, 0) > 0
+        AND COALESCE(resident_update_count, 0) > 0 AS INTEGER
+    )::FLOAT AS cross_usn_log_resident_update_both,
     filename_source,
     filename_source <> 'placeholder' AS filename_resolved,
     observed_in_mft,

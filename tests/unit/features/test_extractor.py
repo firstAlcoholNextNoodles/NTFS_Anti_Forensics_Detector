@@ -193,7 +193,7 @@ class FeatureExtractionTests(unittest.TestCase):
 
             self.assertEqual(
                 [(item.technique, item.row_count, item.feature_count) for item in result.artifacts],
-                [("hiding", 2, 31), ("wiping", 2, 47), ("timestomping", 2, 40)],
+                [("hiding", 2, 9), ("wiping", 2, 9), ("timestomping", 2, 7)],
             )
             self.assertEqual(sha256(database_path.read_bytes()).hexdigest(), before)
 
@@ -219,82 +219,89 @@ class FeatureExtractionTests(unittest.TestCase):
                 hiding = connection.execute(
                     """
                     SELECT
-                        hiding_ads_count,
+                        hiding_usn_create_to_ads_delay,
                         hiding_ads_content_entropy,
-                        hiding_mft_slack_nonzero_ratio,
-                        hiding_mft_slack_nonzero_run_max,
-                        hiding_mft_slack_prefix_nonzero_run,
-                        hiding_mft_slack_prefix_printable_run,
-                        hiding_mft_slack_printable_ratio,
-                        hiding_cross_artifact_presence_count,
+                        hiding_mft_record_slack_size,
                         hiding_log_attribute_add_count,
-                        hiding_usn_named_data_event_count
+                        hiding_ads_total_size,
+                        hiding_ea_size,
+                        hiding_mft_slack_prefix_printable_run,
+                        hiding_attr_hidden,
+                        hiding_mft_slack_nonzero_ratio
                     FROM read_parquet(?) WHERE entry_number = 42
                     """,
                     [str(root / "features" / "hiding.parquet")],
                 ).fetchone()
-                self.assertEqual(hiding, (1, 2.0, 0.75, 3, 0, 0, 0.0, 3, 1, 2))
+                self.assertEqual(
+                    hiding,
+                    (1.0, 2.0, 124.0, 1.0, 4.0, 44.0, 0.0, 1.0, 0.75),
+                )
 
                 no_ads = connection.execute(
                     """
-                    SELECT hiding_ads_any_nonresident
+                    SELECT hiding_ads_total_size, hiding_ads_content_entropy
                     FROM read_parquet(?) WHERE entry_number = 43
                     """,
                     [str(root / "features" / "hiding.parquet")],
                 ).fetchone()
-                self.assertEqual(no_ads, (0,))
+                self.assertEqual(no_ads, (None, None))
 
                 wiping = connection.execute(
                     """
                     SELECT
-                        mft_resident_zero_ratio,
-                        usn_data_overwrite_record_count,
-                        usn_file_delete_record_count,
-                        logfile_target_resident_data_update_record_count,
-                        mft_state_active,
-                        usn_order_overwrite_before_delete,
-                        log_order_update_before_deallocate
+                        wiping_usn_close_per_overwrite,
+                        usn_target_record_count,
+                        wiping_usn_event_span_log_seconds,
+                        mft_unnamed_data_allocated_to_real_ratio,
+                        logfile_resident_redo_nonzero_pattern_score,
+                        logfile_resident_redo_zero_ratio,
+                        mft_unnamed_data_run_count,
+                        usn_named_data_reason_record_count,
+                        cross_usn_log_resident_update_both
                     FROM read_parquet(?) WHERE entry_number = 42
                     """,
                     [str(root / "features" / "wiping.parquet")],
                 ).fetchone()
-                self.assertEqual(wiping, (1.0, 1, 1, 1, 1, 1, 1))
+                self.assertEqual(wiping[:2], (1.0, 6.0))
+                self.assertAlmostEqual(wiping[2], math.log1p(5.0), places=6)
+                self.assertIsNone(wiping[3])
+                self.assertAlmostEqual(wiping[4], 4 / 9, places=6)
+                self.assertAlmostEqual(wiping[5], 5 / 9, places=6)
+                self.assertEqual(wiping[6:], (None, 2.0, 1.0))
 
                 timestomping = connection.execute(
                     """
                     SELECT
+                        ts_usn_entry_modified_abs_log_seconds,
+                        cross_mft_log_mac_support_count,
                         ts_mft_created_abs_log_seconds,
                         ts_usn_created_abs_log_seconds,
-                        log_si_candidate_count,
-                        log_si_forward_field_count,
-                        log_si_mac_changed_field_count,
-                        cross_mft_log_mac_support_count,
-                        mft_created_fn_median_signed_log_seconds,
-                        log_created_changed_count,
-                        mft_created_minus_usn_basic_signed_log_seconds__case_rz
+                        ts_usn_modified_abs_log_seconds,
+                        log_created_matched_signed_log_seconds,
+                        usn_basic_close_same_record_count
                     FROM read_parquet(?) WHERE entry_number = 42
                     """,
                     [str(root / "features" / "timestomping.parquet")],
                 ).fetchone()
                 self.assertAlmostEqual(timestomping[0], math.log1p(1.0), places=6)
-                self.assertAlmostEqual(timestomping[1], math.log1p(3.0), places=6)
-                self.assertEqual(timestomping[2:6], (1.0, 4.0, 3.0, 3.0))
-                self.assertAlmostEqual(timestomping[6], -math.log1p(1.0), places=6)
-                self.assertEqual(timestomping[7:], (1.0, 0.0))
+                self.assertEqual(timestomping[1], 3.0)
+                self.assertAlmostEqual(timestomping[2], math.log1p(1.0), places=6)
+                self.assertAlmostEqual(timestomping[3], math.log1p(3.0), places=6)
+                self.assertAlmostEqual(timestomping[4], math.log1p(2.0), places=6)
+                self.assertIsNone(timestomping[5])
+                self.assertEqual(timestomping[6], 0.0)
 
                 missing = connection.execute(
                     """
                     SELECT
-                        usn_data_overwrite_record_count,
-                        logfile_target_resident_data_update_record_count,
-                        usn_order_missing_or_unknown,
-                        log_order_missing_or_unknown,
-                        cross_usn_log_resident_sequence_both
+                        usn_target_record_count,
+                        logfile_resident_redo_zero_ratio,
+                        cross_usn_log_resident_update_both
                     FROM read_parquet(?) WHERE entry_number = 43
                     """,
                     [str(root / "features" / "wiping.parquet")],
                 ).fetchone()
-                self.assertEqual(missing, (None, None, 1, 1, 0))
+                self.assertEqual(missing, (None, None, 0.0))
 
                 wiping_columns = tuple(
                     row[0]
@@ -371,25 +378,24 @@ class FeatureExtractionTests(unittest.TestCase):
                     """
                     SELECT
                         filename,
-                        mft_unnamed_data_present,
-                        mft_state_active,
-                        mft_state_reused,
-                        usn_data_overwrite_record_count,
-                        usn_file_delete_record_count
+                        mft_unnamed_data_allocated_to_real_ratio,
+                        wiping_usn_close_per_overwrite,
+                        usn_target_record_count,
+                        mft_state
                     FROM read_parquet(?)
                     WHERE entry_number = 42 AND sequence_number = 2
                     """,
                     [wiping_path],
                 ).fetchone()
-                self.assertEqual(reused, ("wiped.txt", None, 0, 1, 1, 1))
+                self.assertEqual(reused, ("wiped.txt", None, 1.0, 2.0, "reused"))
 
                 log_only = connection.execute(
                     """
                     SELECT
                         filename,
-                        mft_state_active,
-                        mft_state_reused,
-                        logfile_target_base_frs_deallocate_count
+                        logfile_resident_redo_zero_ratio,
+                        usn_target_record_count,
+                        mft_state
                     FROM read_parquet(?)
                     WHERE entry_number = 99 AND sequence_number = 1
                     """,
@@ -397,7 +403,7 @@ class FeatureExtractionTests(unittest.TestCase):
                 ).fetchone()
                 self.assertEqual(
                     log_only,
-                    ("UNKNOWN_ENTRY_99_SEQ_1", 0, 0, 1),
+                    ("UNKNOWN_ENTRY_99_SEQ_1", None, None, "missing"),
                 )
 
                 hiding_path = str(root / "features" / "hiding.parquet")
@@ -406,8 +412,7 @@ class FeatureExtractionTests(unittest.TestCase):
                     SELECT
                         entry_number,
                         sequence_number,
-                        filename,
-                        hiding_cross_artifact_presence_count
+                        filename
                     FROM read_parquet(?)
                     WHERE (entry_number = 42 AND sequence_number = 2)
                        OR entry_number = 99
@@ -418,8 +423,8 @@ class FeatureExtractionTests(unittest.TestCase):
                 self.assertEqual(
                     hiding_union_rows,
                     [
-                        (42, 2, "wiped.txt", 1.0),
-                        (99, 1, "UNKNOWN_ENTRY_99_SEQ_1", 1.0),
+                        (42, 2, "wiped.txt"),
+                        (99, 1, "UNKNOWN_ENTRY_99_SEQ_1"),
                     ],
                 )
 
@@ -429,9 +434,7 @@ class FeatureExtractionTests(unittest.TestCase):
                     SELECT
                         entry_number,
                         sequence_number,
-                        raw_mft_available,
-                        raw_usn_available,
-                        raw_log_si_available
+                        filename
                     FROM read_parquet(?)
                     WHERE (entry_number = 42 AND sequence_number = 2)
                        OR entry_number = 99
@@ -442,8 +445,8 @@ class FeatureExtractionTests(unittest.TestCase):
                 self.assertEqual(
                     timestomping_union_rows,
                     [
-                        (42, 2, 0.0, 1.0, 0.0),
-                        (99, 1, 0.0, 0.0, 1.0),
+                        (42, 2, "wiped.txt"),
+                        (99, 1, "UNKNOWN_ENTRY_99_SEQ_1"),
                     ],
                 )
 

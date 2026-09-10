@@ -1,226 +1,50 @@
 {
+  "schema_version": "technique_feature_schema_v2",
+  "technique": "timestomping",
+  "feature_set": "timestomping_feature_set_v2",
+  "prediction_unit": "file",
+  "identifier_columns": [
+    "analysis_id",
+    "entry_number",
+    "sequence_number",
+    "filename"
+  ],
+  "feature_count": 7,
   "feature_columns": [
     {
-      "dtype": "float32",
-      "name": "usn_si_future_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "usn_si_past_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "log_si_candidate_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "log_si_forward_field_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "log_si_backward_field_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "log_si_mac_changed_field_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "log_si_mac_backward_field_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "cross_mft_log_mac_support_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "cross_usn_log_basic_info_both",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "ts_mft_created_abs_log_seconds",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "ts_usn_created_abs_log_seconds",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "ts_usn_modified_abs_log_seconds",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
+      "index": 0,
       "name": "ts_usn_entry_modified_abs_log_seconds",
-      "nullable": true
+      "dtype": "float32"
     },
     {
-      "dtype": "float32",
-      "name": "raw_mft_available",
-      "nullable": true
+      "index": 1,
+      "name": "cross_mft_log_mac_support_count",
+      "dtype": "float32"
     },
     {
-      "dtype": "float32",
-      "name": "raw_usn_available",
-      "nullable": true
+      "index": 2,
+      "name": "ts_mft_created_abs_log_seconds",
+      "dtype": "float32"
     },
     {
-      "dtype": "float32",
-      "name": "raw_log_si_available",
-      "nullable": true
+      "index": 3,
+      "name": "ts_usn_created_abs_log_seconds",
+      "dtype": "float32"
     },
     {
-      "dtype": "float32",
-      "name": "usn_create_count",
-      "nullable": true
+      "index": 4,
+      "name": "ts_usn_modified_abs_log_seconds",
+      "dtype": "float32"
     },
     {
-      "dtype": "float32",
-      "name": "usn_basic_info_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "usn_close_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "usn_basic_close_same_record_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "si_created_before_usn_create_5s",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "si_created_before_usn_create_30d",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "si_created_is_oldest",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "si_created_is_newest",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "si_timestamp_unique_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "cross_log_current_match_usn_basic_close",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "mft_created_fn_median_signed_log_seconds",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "log_created_changed_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "log_created_after_matches_mft_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
+      "index": 5,
       "name": "log_created_matched_signed_log_seconds",
-      "nullable": true
+      "dtype": "float32"
     },
     {
-      "dtype": "float32",
-      "name": "mft_modified_fn_median_signed_log_seconds",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "log_modified_changed_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "log_modified_after_matches_mft_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "mft_entry_modified_fn_median_signed_log_seconds",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "log_entry_modified_changed_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "log_entry_modified_after_matches_mft_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "mft_accessed_fn_median_signed_log_seconds",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "log_accessed_changed_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "log_accessed_after_matches_mft_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "mft_created_minus_usn_basic_signed_log_seconds__case_rz",
-      "nullable": true
+      "index": 6,
+      "name": "usn_basic_close_same_record_count",
+      "dtype": "float32"
     }
-  ],
-  "feature_count": 40,
-  "feature_set": "timestomping_feature_set_v1",
-  "identifier_columns": [
-    {
-      "dtype": "int64",
-      "name": "entry_number",
-      "nullable": false
-    },
-    {
-      "dtype": "int64",
-      "name": "sequence_number",
-      "nullable": false
-    },
-    {
-      "dtype": "string",
-      "name": "filename",
-      "nullable": false
-    }
-  ],
-  "prediction_unit": "file",
-  "schema_version": "technique_feature_schema_v1",
-  "technique": "timestomping"
+  ]
 }

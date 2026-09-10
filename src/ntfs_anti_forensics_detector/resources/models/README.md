@@ -35,16 +35,16 @@ src/ntfs_anti_forensics_detector/resources/models/
   SHA-256, 판정 임계값 및 출력 형식을 선언한다.
 - `feature_schema.json`: 해당 모델이 입력받는 Feature의 이름과 순서를
   정의한다. 기법별 스키마는 서로 다르다.
-- `preprocessing.json`: 무한대·결측값·데이터 타입 및 missing indicator
-  처리 등 학습 시 적용한 전처리 계약을 정의한다.
+- `preprocessing.json`: 무한대·결측값·데이터 타입 등 학습 시 적용한
+  전처리 계약을 정의한다.
 
 ## Technique-specific input contract
 
 | 기법 | 입력 Parquet | 원본 Feature | 모델 입력 | 모델 |
 | --- | --- | ---: | ---: | --- |
-| Hiding | `hiding.parquet` | 31 | 31 | XGBoost UBJ |
-| Wiping | `wiping.parquet` | 47 | 47 | CatBoost CBM |
-| Timestomping | `timestomping.parquet` | 40 | 40 | scikit-learn Pipeline joblib |
+| Hiding | `hiding.parquet` | 9 | 9 | XGBoost UBJ |
+| Wiping | `wiping.parquet` | 9 | 9 | CatBoost CBM |
+| Timestomping | `timestomping.parquet` | 7 | 7 | scikit-learn Pipeline joblib |
 
 각 Parquet에는 추적용 식별자인 `analysis_id`, `entry_number`,
 `sequence_number`, `filename`이 포함되지만 모델 입력에는 사용하지 않는다.
@@ -52,11 +52,12 @@ Adapter는 `feature_schema.json`에 선언된 Feature만 선언 순서대로 선
 
 공통 전처리 순서는 다음과 같다.
 
-1. 양·음의 무한대를 NaN으로 변환한다.
-2. Feature를 `float32`로 변환한다.
+1. Feature를 `float32`로 변환한다.
+2. 양·음의 무한대를 NaN으로 변환한다.
 3. 기법별 전처리를 적용한다.
-4. 모델의 `predict()`를 호출해 0 또는 1을 받는다.
-5. 1은 `Detected`, 0은 `Not Detected`로 변환한다.
+4. 모델의 `classes_`에서 positive class의 확률 열을 찾는다.
+5. `predict_proba()` 결과가 manifest 임계값 이상이면 `Detected`, 미만이면
+   `Not Detected`로 변환한다.
 
 기법별 전처리는 다음과 같다.
 
@@ -73,11 +74,11 @@ Adapter는 `feature_schema.json`에 선언된 Feature만 선언 순서대로 선
 
 세 모델은 다음 기준 환경에서 실제 로드와 NaN 포함 예측을 검증했다.
 
-- Python 3.12.13
+- Python 3.12.14
 - NumPy 2.0.2
 - pandas 2.2.3
-- scikit-learn 1.6.1
-- joblib 1.5.3
+- scikit-learn 1.9.0
+- joblib 1.6.0
 - XGBoost 3.4.1
 - CatBoost 1.2.10
 - macOS XGBoost 실행 시 OpenMP 런타임(`libomp`)
