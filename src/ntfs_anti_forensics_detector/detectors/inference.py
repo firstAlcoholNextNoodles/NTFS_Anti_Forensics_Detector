@@ -55,6 +55,9 @@ class FileDetectionResult:
     filename: str
     technique: str
     label: DetectionLabel
+    score: float | None = None
+    threshold: float | None = None
+    model_bundle_version: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -328,16 +331,40 @@ def _predict_labels(model: object, model_input, bundle: ModelBundle):
         ) from error
 
     _validate_model_input_count(model, bundle)
-    predict = getattr(model, "predict", None)
-    if not callable(predict):
+    predict_proba = getattr(model, "predict_proba", None)
+    if not callable(predict_proba):
         raise _inference_error(
-            f"{bundle.technique} model has no predict() method",
+            f"{bundle.technique} model has no predict_proba() method",
+            stage="model_contract",
+            technique=bundle.technique,
+            path=bundle.model_path,
+        )
+
+    classes = getattr(model, "classes_", None)
+    class_values = np.asarray(classes) if classes is not None else np.asarray([])
+    if class_values.ndim != 1 or len(class_values) < 2:
+        raise _inference_error(
+            f"{bundle.technique} model has invalid classes_: {classes!r}",
+            stage="model_contract",
+            technique=bundle.technique,
+            path=bundle.model_path,
+        )
+    positive_class = bundle.manifest["positive_class"]
+    positive_indices = tuple(
+        index
+        for index, value in enumerate(class_values.tolist())
+        if value == positive_class
+    )
+    if len(positive_indices) != 1:
+        raise _inference_error(
+            f"{bundle.technique} model classes_ does not contain exactly one "
+            f"positive class {positive_class!r}: {class_values.tolist()!r}",
             stage="model_contract",
             technique=bundle.technique,
             path=bundle.model_path,
         )
     try:
-        values = np.asarray(predict(model_input))
+        probabilities = np.asarray(predict_proba(model_input), dtype=np.float64)
     except Exception as error:
         raise _inference_error(
             f"{bundle.technique} model prediction failed: {error}",
@@ -345,27 +372,37 @@ def _predict_labels(model: object, model_input, bundle: ModelBundle):
             technique=bundle.technique,
             path=bundle.model_path,
         ) from error
-    if values.ndim != 1 or len(values) != len(model_input):
+    expected_shape = (len(model_input), len(class_values))
+    if probabilities.shape != expected_shape:
         raise _inference_error(
-            f"{bundle.technique} model returned an invalid prediction shape: "
-            f"{values.shape}",
+            f"{bundle.technique} model returned an invalid probability shape: "
+            f"{probabilities.shape}; expected {expected_shape}",
+            stage="prediction_contract",
+            technique=bundle.technique,
+            path=bundle.model_path,
+        )
+    if not np.isfinite(probabilities).all():
+        raise _inference_error(
+            f"{bundle.technique} model returned a non-finite probability",
+            stage="prediction_contract",
+            technique=bundle.technique,
+            path=bundle.model_path,
+        )
+    if ((probabilities < 0) | (probabilities > 1)).any():
+        raise _inference_error(
+            f"{bundle.technique} model returned a probability outside [0, 1]",
             stage="prediction_contract",
             technique=bundle.technique,
             path=bundle.model_path,
         )
 
-    labels: list[DetectionLabel] = []
-    for value in values:
-        scalar = value.item() if hasattr(value, "item") else value
-        if scalar not in (0, 1):
-            raise _inference_error(
-                f"{bundle.technique} model returned a non-binary value: {scalar!r}",
-                stage="prediction_contract",
-                technique=bundle.technique,
-                path=bundle.model_path,
-            )
-        labels.append(DetectionLabel(int(scalar)))
-    return tuple(labels)
+    threshold = float(bundle.manifest["threshold"])
+    scores = probabilities[:, positive_indices[0]]
+    labels = tuple(
+        DetectionLabel.DETECTED if score >= threshold else DetectionLabel.NOT_DETECTED
+        for score in scores
+    )
+    return labels, tuple(float(score) for score in scores)
 
 
 def _required_text(value: object, *, field: str, technique: str) -> str:
@@ -441,13 +478,22 @@ def _filename_text(value: object, *, technique: str) -> str:
     return str(value)
 
 
-def _build_results(frame, labels, *, technique: str) -> tuple[FileDetectionResult, ...]:
+def _build_results(
+    frame,
+    labels,
+    scores,
+    *,
+    technique: str,
+    threshold: float,
+    model_bundle_version: str,
+) -> tuple[FileDetectionResult, ...]:
     results: list[FileDetectionResult] = []
     seen_keys: set[tuple[str, int, int]] = set()
     expected_analysis_id: str | None = None
-    for row_values, label in zip(
+    for row_values, label, score in zip(
         frame.loc[:, IDENTIFIER_COLUMNS].itertuples(index=False, name=None),
         labels,
+        scores,
         strict=True,
     ):
         analysis_id = _required_text(
@@ -490,6 +536,9 @@ def _build_results(frame, labels, *, technique: str) -> tuple[FileDetectionResul
                 filename=filename,
                 technique=technique,
                 label=label,
+                score=score,
+                threshold=threshold,
+                model_bundle_version=model_bundle_version,
             )
         )
     return tuple(results)
@@ -508,7 +557,9 @@ def run_technique_inference(
         with open_packaged_model_bundle(technique) as bundle:
             features = _select_features(frame, bundle)
             model = _load_model(bundle)
-            labels = _predict_labels(model, features, bundle)
+            labels, scores = _predict_labels(model, features, bundle)
+            threshold = float(bundle.manifest["threshold"])
+            model_bundle_version = bundle.bundle_version
     except ModelInferenceError:
         raise
     except ModelBundleError as error:
@@ -522,7 +573,14 @@ def run_technique_inference(
     return TechniqueInferenceResult(
         technique=technique,
         parquet_path=source,
-        rows=_build_results(frame, labels, technique=technique),
+        rows=_build_results(
+            frame,
+            labels,
+            scores,
+            technique=technique,
+            threshold=threshold,
+            model_bundle_version=model_bundle_version,
+        ),
     )
 
 

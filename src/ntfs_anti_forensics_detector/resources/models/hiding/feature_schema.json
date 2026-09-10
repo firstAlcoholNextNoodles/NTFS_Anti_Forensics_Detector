@@ -1,181 +1,60 @@
 {
+  "schema_version": "technique_feature_schema_v2",
+  "technique": "hiding",
+  "feature_set": "hiding_feature_set_v2",
+  "prediction_unit": "file",
+  "identifier_columns": [
+    "analysis_id",
+    "entry_number",
+    "sequence_number",
+    "filename"
+  ],
+  "feature_count": 9,
   "feature_columns": [
     {
-      "dtype": "float32",
-      "name": "hiding_ads_any_nonresident",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_ads_content_entropy",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_ads_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_ads_on_directory",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_ads_to_main_size_ratio",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_ads_total_size",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_attr_hidden",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_attr_hidden_and_system",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_attr_si_fn_mismatch_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_attr_system",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_attribute_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_cross_ads_usn_consistency",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_cross_artifact_presence_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_cross_attr_usn_consistency",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_ea_size",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_has_extended_attribute",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_log_attribute_add_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_filename_bidi_control_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_filename_zero_width_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_filename_double_extension",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_mft_record_slack_size",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_mft_slack_byte_entropy",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_mft_slack_prefix_nonzero_run",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_mft_slack_prefix_printable_run",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_mft_slack_printable_ratio",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_mft_slack_nonzero_ratio",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_mft_slack_nonzero_run_max",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
-      "name": "hiding_usn_basic_info_change_count",
-      "nullable": true
-    },
-    {
-      "dtype": "float32",
+      "index": 0,
       "name": "hiding_usn_create_to_ads_delay",
-      "nullable": true
+      "dtype": "float32"
     },
     {
-      "dtype": "float32",
-      "name": "hiding_usn_ea_change_count",
-      "nullable": true
+      "index": 1,
+      "name": "hiding_ads_content_entropy",
+      "dtype": "float32"
     },
     {
-      "dtype": "float32",
-      "name": "hiding_usn_named_data_event_count",
-      "nullable": true
+      "index": 2,
+      "name": "hiding_mft_record_slack_size",
+      "dtype": "float32"
+    },
+    {
+      "index": 3,
+      "name": "hiding_log_attribute_add_count",
+      "dtype": "float32"
+    },
+    {
+      "index": 4,
+      "name": "hiding_ads_total_size",
+      "dtype": "float32"
+    },
+    {
+      "index": 5,
+      "name": "hiding_ea_size",
+      "dtype": "float32"
+    },
+    {
+      "index": 6,
+      "name": "hiding_mft_slack_prefix_printable_run",
+      "dtype": "float32"
+    },
+    {
+      "index": 7,
+      "name": "hiding_attr_hidden",
+      "dtype": "float32"
+    },
+    {
+      "index": 8,
+      "name": "hiding_mft_slack_nonzero_ratio",
+      "dtype": "float32"
     }
-  ],
-  "feature_count": 31,
-  "feature_set": "hiding_feature_set_v1",
-  "identifier_columns": [
-    {
-      "dtype": "int64",
-      "name": "entry_number",
-      "nullable": false
-    },
-    {
-      "dtype": "int64",
-      "name": "sequence_number",
-      "nullable": false
-    },
-    {
-      "dtype": "string",
-      "name": "filename",
-      "nullable": false
-    }
-  ],
-  "prediction_unit": "file",
-  "schema_version": "technique_feature_schema_v1",
-  "technique": "hiding"
+  ]
 }

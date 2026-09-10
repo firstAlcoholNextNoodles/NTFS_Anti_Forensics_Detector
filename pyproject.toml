@@ -9,10 +9,10 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "catboost==1.2.10",
     "duckdb==1.5.5",
-    "joblib==1.5.3",
+    "joblib==1.6.0",
     "numpy==2.0.2",
     "pandas==2.2.3",
-    "scikit-learn==1.6.1",
+    "scikit-learn==1.9.0",
     "xgboost==3.4.1",
 ]
 

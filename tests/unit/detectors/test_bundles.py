@@ -32,9 +32,9 @@ class ModelBundleTests(unittest.TestCase):
                 for item in summaries
             ],
             [
-                ("hiding", 31, 31),
-                ("wiping", 47, 47),
-                ("timestomping", 40, 40),
+                ("hiding", 9, 9),
+                ("wiping", 9, 9),
+                ("timestomping", 7, 7),
             ],
         )
         for summary in summaries:
